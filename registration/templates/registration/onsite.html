@@ -323,7 +323,7 @@
                               'name': val.name + " " + price + imageHtml,
                               'id': "option_" + val.id
                           }, {append: true});
-                          if (val.value == "0.00") {
+                          if (val.value == "0.00" && val.autoCheckFree) {
                               $("#option_" + val.id).prop('checked', true);
                           }
                           break;
