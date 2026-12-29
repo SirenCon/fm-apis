@@ -52,6 +52,7 @@ class Discount(models.Model):
     notes = models.TextField(blank=True)
     oneTime = models.BooleanField(default=False)
     used = models.IntegerField(default=0)
+    waiveRequiredDonation = models.BooleanField(default=False)
     reason = models.CharField(max_length=100, blank=True)
     sponsoring_department = models.ForeignKey(
         "Department", on_delete=models.SET_NULL, null=True
@@ -98,6 +99,22 @@ class PriceLevelOption(models.Model):
         ],
     )
     optionImage = models.ImageField(upload_to=content_file_name, blank=True, null=True)
+    autoCheckFree = models.BooleanField(
+        default=True,
+        verbose_name="Auto-select free",
+        help_text="Disable to prevent the option from being autos-elected if it's free.",
+    )
+    displayFreeLabel = models.BooleanField(
+        default=True,
+        verbose_name="Display free text",
+        help_text="Disable if the \"Free\" label should not be shown.",
+    )
+    quantity = models.IntegerField(
+        null=True,
+        default=None,
+        verbose_name="Quantity",
+        help_text="Limits the amount that can be sold.",
+    )
     required = models.BooleanField(default=False)
     active = models.BooleanField(default=False)
     rank = models.IntegerField(default=0)
@@ -144,6 +161,8 @@ class PriceLevel(models.Model):
     emailVIP = models.BooleanField(default=False)
     emailVIPEmails = models.CharField(max_length=400, blank=True, default="")
     isMinor = models.BooleanField(default=False)
+    isVendor = models.BooleanField(default=False)
+    minimumOrgDonation = models.DecimalField(max_digits=6, decimal_places=2, default=0)
     min_age = models.IntegerField(default=0)
     max_age = models.IntegerField(
         blank=True, null=True, help_text="Leave blank for no limit"
@@ -315,6 +334,26 @@ class Event(LookupTable):
         "order. Note that a billing address and buyer email is required "
         "to qualify for Square's Chargeback protection.",
     )
+    hasBadges = models.BooleanField(
+        default=True,
+        verbose_name="Produce attendee badge",
+        help_text="Disable if your event does not include attendee badges."
+    )
+    hasVolunteering = models.BooleanField(
+        default=True,
+        verbose_name="Accept volunteers",
+        help_text="Disable if your event does not accept public volunteers requests."
+    )
+    emailOptions = models.BooleanField(
+        default=True,
+        verbose_name="Email options",
+        help_text="Disable to remove the post-con survey and newsletter checkboxes."
+    )
+    multiAttendeeCarts = models.BooleanField(
+        default=True,
+        verbose_name="Multiple attendees in cart",
+        help_text="Disable if your event only supports single attendees per order."
+    )
     registrationEmail = models.CharField(
         max_length=200,
         verbose_name="Registration Email",
@@ -457,7 +496,7 @@ class Attendee(models.Model):
     state = models.CharField(max_length=200, blank=True)
     country = models.CharField(max_length=200, blank=True)
     postalCode = models.CharField(max_length=20, blank=True)
-    phone = models.CharField(max_length=20)
+    phone = models.CharField(max_length=50)
     email = models.CharField(max_length=200)
     birthdate = models.DateField()
     emailsOk = models.BooleanField(default=False)
@@ -471,7 +510,7 @@ class Attendee(models.Model):
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL)
     parentFirstName = models.CharField(max_length=200, blank=True)
     parentLastName = models.CharField(max_length=200, blank=True)
-    parentPhone = models.CharField(max_length=20, blank=True)
+    parentPhone = models.CharField(max_length=50, blank=True)
     parentEmail = models.CharField(max_length=200, blank=True)
     aslRequest = models.BooleanField(default=False)
 
@@ -887,6 +926,57 @@ class Order(models.Model):
     lastFour = models.CharField(max_length=4, blank=True, verbose_name="Last 4")
     apiData = models.JSONField(null=True)
     onsite_reference = models.UUIDField(null=True, blank=True)
+    checkedInDate = models.DateTimeField(
+        null=True,
+        default=None,
+        verbose_name="Checked In Date",
+        help_text="The time in which the guest was checked in to the event.",
+    )
+    wristBandCountPickedUp = models.IntegerField(
+        null=True,
+        default=None,
+        verbose_name="Wrist bands picked up",
+        help_text="The amount of wrist bands that were picked up from this order.",
+    )
+    cabinAssignment = models.CharField(
+        null=True,
+        default=None,
+        max_length=4,
+        verbose_name="Cabin assignment",
+        help_text="Which cabin number the guest is in",
+    )
+    campsiteAssignment = models.CharField(
+        null=True,
+        default=None,
+        max_length=4,
+        verbose_name="Campsite assignment",
+        help_text="Which campsite the guest is in",
+    )
+    qrcodeHash = models.CharField(
+        null=True,
+        default=None,
+        max_length=200,
+        verbose_name="QR code secret hash",
+        help_text="Hashed secret within the emailed QR code.",
+    )
+    sentWelcomeEmail = models.BooleanField(
+        default=False,
+        verbose_name="Welcome email sent",
+        help_text="Whether or not the welcome email has been sent.",
+    )
+    attendingDinner = models.BooleanField(
+        null=True,
+        default=None,
+        verbose_name="Attending dinner",
+        help_text="Whether or not the guests are attending dinner.",
+    )
+    waiverPdfUrl = models.CharField(
+        max_length=500,
+        null=True,
+        blank=True,
+        verbose_name="Waiver PDF URL",
+        help_text="URL to the signed waiver PDF stored in S3. Presence indicates waiver has been signed.",
+    )
 
     def __str__(self):
         return "${0} {1} ({2}) [{3}]".format(
@@ -900,6 +990,29 @@ class Order(models.Model):
             ("cash_admin", "Can open and close cash drawer amounts (manager)"),
             ("discount", "Can create discounts of arbitrary amount"),
         )
+
+
+class EmergencyContact(models.Model):
+    order = models.OneToOneField(
+        Order, on_delete=models.CASCADE, related_name="emergency_contact"
+    )
+    name = models.CharField(max_length=200)
+    relationship = models.CharField(max_length=100)
+    phone = models.CharField(max_length=50)
+
+    def __str__(self):
+        return f"Emergency Contact for Order {self.order.reference}: {self.name}"
+
+
+class OnsiteBadgeAssignment(models.Model):
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="badge_assignments"
+    )
+    badge_number = models.IntegerField(unique=True)
+    assigned_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Badge #{self.badge_number} → {self.order.reference}"
 
 
 class PaymentWebhookNotification(models.Model):
