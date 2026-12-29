@@ -6,7 +6,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Iterable, List, Optional, Union
 
 from django.conf import settings
@@ -967,6 +967,15 @@ def complete_cash_transaction(request):
             status=400,
         )
 
+    try:
+        collected = Decimal(total).quantize(TWOPLACES)
+        Decimal(tendered)
+    except InvalidOperation:
+        return JsonResponse(
+            {"success": False, "reason": "Total and tendered must be amounts"},
+            status=400,
+        )
+
     order = combine_orders(Order.objects.filter(reference=reference).order_by("pk"))
     if order is None:
         return JsonResponse(
@@ -979,6 +988,8 @@ def complete_cash_transaction(request):
 
 
     order.billingType = Order.CASH
+    # An onsite discount isn't in the stored total until the order is paid.
+    order.total = collected
     order.status = Order.COMPLETED
     order.settledDate = timezone.now()
     note_data = {"type": "cash", "tendered": tendered}

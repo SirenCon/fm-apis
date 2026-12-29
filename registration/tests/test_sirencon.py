@@ -17,6 +17,7 @@ from registration.models import (
     Attendee,
     AttendeeOptions,
     Badge,
+    Cashdrawer,
     EmergencyContact,
     Event,
     Firebase,
@@ -179,6 +180,41 @@ class TestCombineOrders(SirenConTestCase):
 
     def test_nothing_to_combine(self):
         self.assertIsNone(combine_orders([]))
+
+    @patch("registration.mqtt.send_mqtt_message")
+    def test_discounted_cash_payment_records_amount_collected(self, send):
+        order = self.make_order(
+            "ONLY", total=Decimal("14.00"), orgDonation=Decimal("6.00")
+        )
+        terminal = Firebase.objects.create(name="Desk 1", token="tok")
+        self.client.force_login(User.objects.create_superuser("admin", password="x"))
+        session = self.client.session
+        session["terminal"] = terminal.id
+        session["cart"] = list(Badge.objects.values_list("id", flat=True))
+        session.save()
+        self.client.post(
+            reverse("registration:onsite_create_discount"), {"type": "Percent", "value": "50"}
+        )
+        cart = self.client.get(reverse("registration:onsite_admin_cart")).json()
+        self.assertEqual(Decimal(cart["total"]), Decimal("10.00"))
+
+        url = reverse("registration:complete_cash_transaction")
+        response = self.client.post(f"{url}?reference=ONLY&total=ten&tendered=20")
+        self.assertEqual(response.status_code, 400)
+        order.refresh_from_db()
+        self.assertEqual(order.billingType, Order.UNPAID)
+
+        response = self.client.post(
+            f"{url}?reference=ONLY&total={cart['total']}&tendered=20"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        order.refresh_from_db()
+        self.assertEqual(order.total, Decimal("10.00"))
+        self.assertEqual(Cashdrawer.objects.get().total, order.total)
+        receipt = next(
+            call.args[1] for call in send.call_args_list if "payment" in call.args[1]
+        )
+        self.assertEqual(receipt["total"], Decimal("10.00"))
 
     def test_discount_on_multi_badge_order(self):
         order = self.make_order("ONLY", badges=2)
