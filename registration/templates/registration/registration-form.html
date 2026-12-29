@@ -38,10 +38,11 @@
       with a red asterisk (<span class="text-danger">*</span>).</p>
     <hr>
 
-    {% show_attendee_form event=event emailOptions=True %}
+    {% show_attendee_form event=event emailOptions=event.emailOptions price_level_is_vendor=selected_price_level_is_vendor %}
 
-    <h3>Select your registration options and level.</h3>
+    <h3>Select your registration options{% if level_count > 1 %} and level{% endif %}.</h3>
     <hr>
+    {% if event.hasBadges %}
     <div class="row mb-3">
       <label for="badgeName" class="col-sm-3 col-form-label">Badge Name <span class="text-danger">*</span></label>
       <div class="col-sm-9">
@@ -52,6 +53,8 @@
         <div class="invalid-feedback with-errors"></div>
       </div>
     </div>
+    {% endif %}
+    {% if event.hasVolunteering %}
     <div class="row mb-3">
       <label for="volunteer" class="col-sm-3 col-form-label">Are you interested in volunteering?</label>
       <div class="col-sm-9">
@@ -60,6 +63,7 @@
         </select>
       </div>
     </div>
+    {% endif %}
     <hr/>
     <div id="levelContainerAlert" class="alert alert-danger d-none">
       <b>No price levels have been set up yet!</b>
@@ -84,17 +88,20 @@
 {% endblock %}
 
 {% block javascript %}
+  <script>
+      const SELECTED_PRICE_LEVEL = "{{ selected_price_level|default_if_none:'' }}";
+  </script>
 
   <script type="text/html" id="levelTemplate">
     <div id="levelTemplateColumn" class="col-12 col-sm-6 col-lg-4">
-      <div class="card mb-3 price">
+      <div class="card mb-3{% if level_count != 1 %} price{% endif %}">
         <div class="card-header text-center">
           <h3 data-content="name"></h3>
         </div>
         <div class="card-body text-center">
           <p class="lead fs-1"><strong data-content="price"></strong></p>
         </div>
-        <div class="card-footer d-grid gap-2">
+        <div class="card-footer gap-2 {% if level_count > 1 %}d-grid{% else %}d-none{% endif %}">
           <a class="btn btn-lg btn-danger selectLevel" data-id="levelId">Select</a>
           <a class="btn btn-secondary changeLevel">Change Level?</a>
         </div>
@@ -208,6 +215,7 @@
             day,
             form_type: FORM_TYPE,
           }), function (data) {
+              data.sort((a, b) => a.name.localeCompare(b.name));
               levelData = data;
               $.each(data, function (key, val) {
                   var baseCents = Math.round(parseFloat(val.base_price) * 100);
@@ -229,7 +237,9 @@
                       $("#levelContainer").loadTemplate($("#levelTemplate"), levelTemplateData);
                       revealLevelCards($("#levelContainer"));
                       if (levelTemplateData.length == 1) {
-                          select_level(1);
+                          select_level(data[0].id);
+                      } else if (SELECTED_PRICE_LEVEL && data.some((level) => String(level.id) === SELECTED_PRICE_LEVEL)) {
+                          select_level(SELECTED_PRICE_LEVEL);
                       }
                   });
               }
@@ -248,6 +258,11 @@
                       $(".selectLevel").text("Selected!");
                       $("#levelTemplateColumn").removeClass("col-6").addClass("col-12");
                       generateOptions(id);
+
+                      const url = new URL(window.location.href);
+                      url.searchParams.set("level_id", id);
+                      window.history.replaceState({}, "", url);
+
                       flipCardToPosition($("#levelContainer .card").first(), startRect);
                   });
                   return false;
@@ -312,7 +327,13 @@
           var container = $("<div id='optionsContainer' class='col-12 col-sm-6 col-md-8'><h4>Level Options</h4><hr/><div class='row mb-3'><div class='col-sm-12'>" + description + "</div></div></div>");
           $("#levelContainer").append(container);
           $.each(data, function (key, val) {
-              var price = val.value == "0.00" ? " (Free) " : " (+$" + val.value + ") ";
+              var isSoldOut = val.limited_availability && val.sold_out;
+              var price = " (+$" + val.value + ") ";
+              if (isSoldOut) {
+                  price = " (Sold Out) ";
+              } else if (val.value == "0.00") {
+                  price = val.displayFreeLabel ? " (Free) " : " ";
+              }
               var imageHtml = val.image ? "<br><a href='javascript:;' data-image='" + val.image + "' class='open-image btn btn-sm btn-link btn-block'>(View Image)</a>" : "";
               if (val.active) {
                   switch (val.type) {
@@ -327,7 +348,7 @@
                               'name': val.name + " " + price + imageHtml,
                               'id': "option_" + val.id
                           }, {append: true});
-                          if (val.value == "0.00") {
+                          if (val.value == "0.00" && val.autoCheckFree && !isSoldOut) {
                               $("#option_" + val.id).prop('checked', true);
                           }
                           break;
@@ -362,6 +383,10 @@
                           }, {append: true});
                           break;
                   }
+                  if (isSoldOut) {
+                      $("#option_" + val.id).prop("disabled", true)
+                          .closest(".row").find("label").css("text-decoration", "line-through");
+                  }
               }
           });
           resetFormValidation();
@@ -384,7 +409,7 @@
       };
 
       function validate_date(date) {
-          return /\d\d\d\d-\d\d-\d\d/.test(date);
+          return /\d\d\d\d-\d{1,2}-\d{1,2}/.test(date);
       }
 
       function register_click(e) {
@@ -433,7 +458,7 @@
                   'birthdate': $("#birthDate").val(),
                   'badgeName': $("#badgeName").val(),
                   'emailsOk': $("#contact").is(':checked'),
-                  'volDepts': $("#volunteer").val(),
+                  'volDepts': $("#volunteer").val() || "",
                   'surveyOk': $("#survey").is(':checked'),
                   'asl': false,
                   'signature_svg': null,

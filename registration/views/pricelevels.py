@@ -7,6 +7,13 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from registration.models import Event, PriceLevel
+from registration.views.attendee import check_if_option_is_sold_out
+
+
+def _is_sold_out(option):
+    if option.quantity is None:
+        return None
+    return check_if_option_is_sold_out(option)
 
 
 def format_price_level_list(levels):
@@ -29,6 +36,10 @@ def format_price_level_list(levels):
                     "image": option.getOptionImage(),
                     "description": option.description,
                     "list": option.getList(),
+                    "limited_availability": option.quantity is not None,
+                    "sold_out": _is_sold_out(option),
+                    "autoCheckFree": option.autoCheckFree,
+                    "displayFreeLabel": option.displayFreeLabel,
                 }
                 for option in level.priceLevelOptions.filter(public=True)
                 .order_by("rank", "optionPrice")

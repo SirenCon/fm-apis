@@ -70,7 +70,12 @@ async function createPayment(token, url) {
             source_id: token,
         },
         charityDonation: $("#donateCharity").val(),
-        orgDonation: $("#donateOrg").val()
+        orgDonation: $("#donateOrg").val(),
+        emergencyContact: {
+            name: $("#ecName").val(),
+            relationship: $("#ecRelationship").val(),
+            phone: $("#ecPhone").val(),
+        },
     };
 
     try {
@@ -141,6 +146,8 @@ document.addEventListener('DOMContentLoaded', async function () {
                 let message;
                 if (typeof paymentResults.reason === "string") {
                     message = paymentResults.reason;
+                } else if (paymentResults.reason?.apisError) {
+                    message = `<p>Unable to process registration: ${paymentResults.reason.apisError}</p>`;
                 } else {
                     try {
                         const errorCodes = formatSquareErrors(paymentResults.reason.errors);
@@ -169,6 +176,13 @@ document.addEventListener('DOMContentLoaded', async function () {
             displayPaymentResults('FAILURE', err.message);
             console.error(err.message);
         }
+    }
+
+    // This script is shared with pages that have no donation minimum.
+    const donationField = document.getElementById('donateOrg');
+    const donationError = document.getElementById('donateOrgError');
+    if (donationField && donationError && typeof MINIMUM_ORG_DONATION !== 'undefined' && MINIMUM_ORG_DONATION > 0) {
+        donationError.textContent = `A minimum $${MINIMUM_ORG_DONATION} donation is required.`;
     }
 
     const cardButton = document.getElementById('checkout');

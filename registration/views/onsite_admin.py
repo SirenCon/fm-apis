@@ -33,8 +33,10 @@ from registration.models import (
     Cashdrawer,
     Department,
     Discount,
+    EmergencyContact,
     Event,
     Firebase,
+    OnsiteBadgeAssignment,
     Order,
     OrderItem,
     PrintHistory,
@@ -44,6 +46,7 @@ from registration.models import (
     get_random_token,
 )
 from registration.views.attendee import get_attendee_age
+from registration.views.waiver import waiver_s3_key
 from registration.views.ordering import (
     get_discount_total,
     get_order_item_option_total,
@@ -174,9 +177,17 @@ class SearchFields:
     query: str
     birthday: Optional[str] = None
     badge_ids: Optional[List[int]] = None
+    onsite_badge_ids: Optional[List[int]] = None
 
     @classmethod
     def parse(cls, query: str) -> "SearchFields":
+        if re.fullmatch(r"[0-9,]+", query.strip()):
+            try:
+                ids = [int(n) for n in query.strip().split(",") if n]
+                return SearchFields(onsite_badge_ids=ids, query="")
+            except ValueError:
+                pass
+
         badge_nums = re.search(r"num:([0-9,]+)", query)
         if badge_nums:
             try:
@@ -197,6 +208,56 @@ class SearchFields:
 
 @require_safe
 @staff_member_required
+def onsite_admin_search_orders(request):
+    event = Event.objects.get(default=True)
+    query = request.GET.get("search", None)
+    if query is None:
+        return redirect("registration:onsite_admin")
+
+    data = []
+
+    query = query.strip()
+
+    def make_response_object(order_item):
+        return {
+            "id": order_item.order_id,
+            "reference": order_item.order.reference,
+            "editUrl": reverse("admin:registration_order_change", args=(order_item.order_id,)),
+            "attendee": {
+                "firstName": order_item.badge.attendee.firstName,
+                "lastName": order_item.badge.attendee.lastName,
+                "preferredName": order_item.badge.attendee.preferredName,
+            },
+        }
+
+    checked_order_ids = set()
+    filtered_orders = {}
+
+    order_item_results = OrderItem.objects.all()
+    for order_item in order_item_results:
+        if not order_item.badge:
+            continue
+
+        if order_item.order_id in checked_order_ids:
+            continue
+
+        checked_order_ids.add(order_item.order_id)
+
+        if query.lower() in order_item.order.reference:
+            filtered_orders[order_item.order_id] = make_response_object(order_item)
+            continue
+
+        full_name = order_item.badge.attendee.firstName + " " + order_item.badge.attendee.lastName
+        if query.lower() in full_name.lower():
+            filtered_orders[order_item.order_id] = make_response_object(order_item)
+            continue
+
+    data = list(filtered_orders.values())
+
+    return JsonResponse({"success": True, "results": data})
+
+
+@staff_member_required
 def onsite_admin_search(request):
     event = Event.objects.get(default=True)
     query = request.GET.get("search", None)
@@ -207,12 +268,18 @@ def onsite_admin_search(request):
 
     def collect_badges(badges):
         for badge in badges:
+            order = badge.getOrder()
             data.append(
                 {
                     "id": badge.id,
                     "editUrl": reverse(
                         "admin:registration_badge_change", args=(badge.id,)
                     ),
+                    "orderReference": order.reference,
+                    "checkedInDate": order.checkedInDate,
+                    "wristBandCountPickedUp": order.wristBandCountPickedUp,
+                    "cabinAssignment": order.cabinAssignment,
+                    "campsiteAssignment": order.campsiteAssignment,
                     "attendee": {
                         "firstName": badge.attendee.firstName,
                         "lastName": badge.attendee.lastName,
@@ -227,6 +294,14 @@ def onsite_admin_search(request):
     query = query.strip()
 
     fields = SearchFields.parse(query)
+
+    if fields.onsite_badge_ids:
+        badges = Badge.objects.filter(
+            orderitem__order__badge_assignments__badge_number__in=fields.onsite_badge_ids,
+            event=event,
+        ).prefetch_related("attendee").distinct()
+        collect_badges(badges)
+        return JsonResponse({"success": True, "results": data})
 
     if fields.badge_ids:
         badges = Badge.objects.filter(event=event, badgeNumber__in=fields.badge_ids)
@@ -449,6 +524,83 @@ def assign_badge_number(request):
     return JsonResponse({"success": True})
 
 
+@staff_member_required
+def mark_checked_in(request):
+    parsed_body = json.loads(request.body)
+
+    order_reference = parsed_body["orderReference"]
+    wristband_count = int(parsed_body["wristBandCount"])
+    cabin_numer = parsed_body["cabinNumber"]
+    campsite = parsed_body["campsite"]
+
+    order = Order.objects.filter(reference=order_reference).first()
+
+    if not order:
+        return JsonResponse({
+            "success": False,
+            "reason": "Order not found",
+        })
+
+    if not order.checkedInDate:
+        order.checkedInDate = timezone.now()
+    order.wristBandCountPickedUp = wristband_count
+    order.cabinAssignment = cabin_numer
+    order.campsiteAssignment = campsite
+    order.save()
+
+    return JsonResponse({"success": True, "message": "Guest has been checked in"})
+
+
+def _badge_numbers_for_order(order):
+    return sorted(order.badge_assignments.values_list("badge_number", flat=True))
+
+
+@staff_member_required
+def add_onsite_badge_number(request):
+    parsed_body = json.loads(request.body)
+    order_reference = parsed_body["orderReference"]
+    badge_number = int(parsed_body["badgeNumber"])
+
+    order = Order.objects.filter(reference=order_reference).first()
+    if not order:
+        return JsonResponse(
+            {"success": False, "reason": "Order not found"}, status=400
+        )
+
+    existing = OnsiteBadgeAssignment.objects.filter(badge_number=badge_number).first()
+    if existing:
+        if existing.order != order:
+            return JsonResponse(
+                {"success": False, "reason": f"Badge #{badge_number} is already assigned to another order"},
+                status=400,
+            )
+    else:
+        OnsiteBadgeAssignment.objects.create(order=order, badge_number=badge_number)
+    return JsonResponse(
+        {"success": True, "assignedNumbers": _badge_numbers_for_order(order)}
+    )
+
+
+@staff_member_required
+def remove_onsite_badge_number(request):
+    parsed_body = json.loads(request.body)
+    order_reference = parsed_body["orderReference"]
+    badge_number = int(parsed_body["badgeNumber"])
+
+    order = Order.objects.filter(reference=order_reference).first()
+    if not order:
+        return JsonResponse(
+            {"success": False, "reason": "Order not found"}, status=400
+        )
+
+    OnsiteBadgeAssignment.objects.filter(
+        order=order, badge_number=badge_number
+    ).delete()
+    return JsonResponse(
+        {"success": True, "assignedNumbers": _badge_numbers_for_order(order)}
+    )
+
+
 def get_messages_list(request):
     storage = get_messages(request)
     return [message.message for message in storage]
@@ -529,9 +681,8 @@ def complete_square_transaction(request):
     #   clientTransactionId (offline payments)
     #   serverTransactionId (online payments)
 
-    try:
-        orders = Order.objects.filter(reference=reference).prefetch_related()
-    except Order.DoesNotExist:
+    order = combine_orders(Order.objects.filter(reference=reference).order_by("pk"))
+    if order is None:
         logger.error("No order matching reference", extra={"reference": reference})
         return JsonResponse(
             {
@@ -541,11 +692,9 @@ def complete_square_transaction(request):
             status=404,
         )
 
-    combine_orders(orders)
 
     store_api_data = {}
 
-    order = orders[0]
     order.billingType = Order.CREDIT
 
     # Lookup the payment(s?) associated with this order:
@@ -573,32 +722,91 @@ def complete_square_transaction(request):
     return JsonResponse({"success": True})
 
 
-def combine_orders(orders):
-    # If there is more than one order, we should flatten them into one by reassigning all these
-    # orderItems to the first order, and delete the rest.
-    first_order = orders[0]
+# Copied to the surviving order when it has no value of its own. When both orders
+# have one, the surviving order's value wins and the other is written to its notes.
+COMBINED_ORDER_FIELDS = (
+    "checkedInDate",
+    "cabinAssignment",
+    "campsiteAssignment",
+    "attendingDinner",
+    "qrcodeHash",
+    "waiverPdfUrl",
+    "discount",
+)
 
-    if len(orders) > 1:
-        order_items = []
 
-        for order in orders[1:]:
-            order_items += order.orderitem_set.all()
-            first_order.notes += (
-                f"\n[Combined from order reference {order.reference}]\n{order.notes}\n"
+def combine_orders(orders: Iterable[Order]) -> Optional[Order]:
+    """Flatten several orders into the first one and return it.
+
+    Deleting an order cascades to everything that points at it, so all related
+    records are moved to the surviving order first. The same order may be listed
+    more than once, as happens when an order holds several badges.
+    """
+    ids = list(dict.fromkeys(order.pk for order in orders))
+    if not ids:
+        return None
+
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().in_bulk(ids)
+        first_order, *others = [locked[pk] for pk in ids]
+
+        for order in others:
+            _merge_order(first_order, order)
+            logger.warning(
+                "Deleting old order during combine",
+                extra={"order_id": order.id, "combined_into": first_order.id},
             )
+            order.delete()
 
-        for order_item in order_items:
-            old_order = order_item.order
-            order_item.order = first_order
-            if old_order and old_order.id:
-                logger.warning(
-                    "Deleting old order during combine",
-                    extra={"order_id": old_order.id},
-                )
-                old_order.delete()
-            order_item.save()
+        if others:
+            first_order.save()
 
-        first_order.save()
+    return first_order
+
+
+def _merge_order(target: Order, source: Order):
+    notes = [f"[Combined from order reference {source.reference}]"]
+    if source.notes:
+        notes.append(source.notes)
+
+    OrderItem.objects.filter(order=source).update(order=target)
+    OnsiteBadgeAssignment.objects.filter(order=source).update(order=target)
+
+    contact = EmergencyContact.objects.filter(order=source).first()
+    if contact:
+        if EmergencyContact.objects.filter(order=target).exists():
+            notes.append(
+                f"Emergency contact: {contact.name} "
+                f"({contact.relationship}) {contact.phone}"
+            )
+        else:
+            contact.order = target
+            contact.save(update_fields=["order"])
+
+    for field in COMBINED_ORDER_FIELDS:
+        source_value = getattr(source, field)
+        target_value = getattr(target, field)
+        if source_value in (None, "") or source_value == target_value:
+            continue
+        if target_value in (None, ""):
+            setattr(target, field, source_value)
+        else:
+            notes.append(f"{field}: {source_value}")
+
+    if source.wristBandCountPickedUp is not None:
+        target.wristBandCountPickedUp = (
+            target.wristBandCountPickedUp or 0
+        ) + source.wristBandCountPickedUp
+
+    for field in ("total", "orgDonation", "charityDonation"):
+        setattr(
+            target, field, (getattr(target, field) or 0) + (getattr(source, field) or 0)
+        )
+
+    if source.apiData:
+        notes.append(f"Payment data: {json.dumps(source.apiData, default=str)}")
+
+    target.notes = "\n".join([target.notes, *notes]).strip()
 
 
 @require_safe
@@ -759,9 +967,8 @@ def complete_cash_transaction(request):
             status=400,
         )
 
-    try:
-        orders = Order.objects.filter(reference=reference).prefetch_related()
-    except Order.DoesNotExist:
+    order = combine_orders(Order.objects.filter(reference=reference).order_by("pk"))
+    if order is None:
         return JsonResponse(
             {
                 "success": False,
@@ -770,13 +977,15 @@ def complete_cash_transaction(request):
             status=404,
         )
 
-    combine_orders(orders)
 
-    order = orders[0]
     order.billingType = Order.CASH
     order.status = Order.COMPLETED
     order.settledDate = timezone.now()
-    order.notes = json.dumps({"type": "cash", "tendered": tendered})
+    note_data = {"type": "cash", "tendered": tendered}
+    if order.notes:
+        # Receipts are reprinted from this JSON, so earlier notes have to live inside it.
+        note_data["notes"] = order.notes
+    order.notes = json.dumps(note_data)
     order.save()
 
     txn = Cashdrawer(
@@ -852,6 +1061,7 @@ def build_result(cart):
     total_discount = 0
     result = []
     orders = set()
+    _ec_cache = {}
     for badge in badges:
         oi = badge.getOrderItems()
         level = None
@@ -911,7 +1121,17 @@ def build_result(cart):
             "attendee_options": attendee_options,
             "printed": badge.printed,
             "reference": order.reference,
+            "checkedInDate": order.checkedInDate,
+            "wristBandCountPickedUp": order.wristBandCountPickedUp,
+            "cabinAssignment": order.cabinAssignment,
+            "campsiteAssignment": order.campsiteAssignment,
+            "assignedBadgeNumbers": _badge_numbers_for_order(order),
             "staff": staff_data,
+            "waiverPdfUrl": order.waiverPdfUrl,
+            "hasEmergencyContact": _ec_cache.setdefault(
+                order.id,
+                EmergencyContact.objects.filter(order=order).exists(),
+            ),
         }
         result.append(item)
 
@@ -1136,10 +1356,10 @@ def create_discount(request):
     # Combine cart orders and apply discount to combined order
     badges = Badge.objects.filter(pk__in=cart)
     orders = [badge.getOrder() for badge in badges]
-    combine_orders(orders)
+    order = combine_orders(orders)
 
-    orders[0].discount = discount
-    orders[0].save()
+    order.discount = discount
+    order.save()
 
     return JsonResponse({"success": True})
 
@@ -1461,3 +1681,405 @@ def onsite_admin_badge_edit(request):
 
     badge.save()
     return JsonResponse({"success": True})
+@staff_member_required
+def prompt_waiver(request):
+    """
+    Send an MQTT message to the active terminal instructing it to display the
+    waiver pre-filled with the order's billing info and emergency contact.
+    The waiverData payload includes a replyTopic so the iOS app knows where to
+    publish the completed signature.
+    """
+    order_reference = request.GET.get("reference", None)
+    if not order_reference:
+        return JsonResponse({"success": False, "reason": "Missing order reference"}, status=400)
+
+    # Resolve terminal early so we can embed the replyTopic in the payload
+    active = get_terminal_from_request(request)
+    if not active:
+        return JsonResponse({"success": False, "reason": "No terminal associated with request"}, status=400)
+
+    order = (
+        Order.objects.filter(reference=order_reference)
+        .prefetch_related("emergency_contact")
+        .first()
+    )
+    if not order:
+        return JsonResponse({"success": False, "reason": "Order not found"}, status=404)
+
+    # Get first attendee from the order for name/address fallback
+    order_item = (
+        OrderItem.objects.filter(order=order)
+        .select_related("badge__attendee")
+        .first()
+    )
+    if not order_item or not order_item.badge or not order_item.badge.attendee:
+        return JsonResponse({"success": False, "reason": "No attendee found on order"}, status=404)
+
+    attendee = order_item.badge.attendee
+
+    waiver_data = {
+        "orderReference": order.reference,
+        "name": order.billingName or f"{attendee.firstName} {attendee.lastName}",
+        "address": order.billingAddress1 or attendee.address1 or "",
+        "city": order.billingCity or attendee.city or "",
+        "state": order.billingState or attendee.state or "",
+        "zipcode": order.billingPostal or attendee.postalCode or "",
+        "date": timezone.now().date().isoformat(),
+        "emergencyContactName": "",
+        "emergencyContactRelationship": "",
+        "emergencyContactPhone": "",
+        # iOS publishes the signed result to this topic; the admin frontend
+        # subscribes and relays it to relay_waiver_signature via HTTP.
+        "replyTopic": mqtt.get_topic("web/notify/waiver", name=str(active.name)),
+    }
+
+    try:
+        ec = order.emergency_contact
+        waiver_data["emergencyContactName"] = ec.name
+        waiver_data["emergencyContactRelationship"] = ec.relationship
+        waiver_data["emergencyContactPhone"] = ec.phone
+    except Exception:
+        pass  # EmergencyContact may not exist
+
+    return send_mqtt_message_to_terminal(active, "payment/waiver/prompt", waiver_data)
+
+
+@staff_member_required
+def prompt_emergency_contact(request):
+    """
+    Send an MQTT message to the active terminal instructing it to display the
+    emergency contact collection form for the given order.
+    """
+    order_reference = request.GET.get("reference", None)
+    if not order_reference:
+        return JsonResponse({"success": False, "reason": "Missing order reference"}, status=400)
+
+    active = get_terminal_from_request(request)
+    if not active:
+        return JsonResponse({"success": False, "reason": "No terminal associated with request"}, status=400)
+
+    order = Order.objects.filter(reference=order_reference).first()
+    if not order:
+        return JsonResponse({"success": False, "reason": "Order not found"}, status=404)
+
+    ec_data = {
+        "orderReference": order.reference,
+        "replyTopic": mqtt.get_topic(
+            "web/notify/emergencycontact", name=str(active.name)
+        ),
+    }
+    return send_mqtt_message_to_terminal(
+        active, "payment/emergencycontact/prompt", ec_data
+    )
+
+
+def _process_waiver_signature(order_reference, signature_base64, terminal_name, email_copy=False):
+    """
+    Shared business logic for waiver signing: look up the order, optionally
+    build the PDF and upload to S3 (skipped when WAIVER_S3_BUCKET is not
+    configured), persist the URL, and push an MQTT refresh.
+
+    Returns ``(waiver_url, None)`` on success or ``(None, JsonResponse)`` on error.
+    When S3 is not configured a local-dev sentinel URL is stored so the order is
+    still marked as signed without requiring Gotenberg or AWS credentials.
+    """
+    order = (
+        Order.objects.filter(reference=order_reference)
+        .prefetch_related("emergency_contact")
+        .first()
+    )
+    if not order:
+        return None, JsonResponse({"success": False, "reason": "Order not found"}, status=404)
+
+    order_item = (
+        OrderItem.objects.filter(order=order)
+        .select_related("badge__attendee")
+        .first()
+    )
+    if not order_item or not order_item.badge or not order_item.badge.attendee:
+        return None, JsonResponse({"success": False, "reason": "No attendee found on order"}, status=404)
+
+    attendee = order_item.badge.attendee
+
+    if getattr(settings, "WAIVER_S3_BUCKET", ""):
+        # S3 configured — generate PDF and upload
+        from registration.views.waiver import generate_waiver_pdf, upload_waiver_to_s3
+
+        waiver_context = {
+            "name": order.billingName or f"{attendee.firstName} {attendee.lastName}",
+            "address": order.billingAddress1 or attendee.address1 or "",
+            "city": order.billingCity or attendee.city or "",
+            "state": order.billingState or attendee.state or "",
+            "zipcode": order.billingPostal or attendee.postalCode or "",
+            "date": timezone.now().date().strftime("%B %d, %Y"),
+            "signature_data": signature_base64,
+            "ec_name": "",
+            "ec_relationship": "",
+            "ec_phone": "",
+        }
+
+        try:
+            ec = order.emergency_contact
+            waiver_context["ec_name"] = ec.name
+            waiver_context["ec_relationship"] = ec.relationship
+            waiver_context["ec_phone"] = ec.phone
+        except Exception:
+            pass
+
+        try:
+            pdf_bytes = generate_waiver_pdf(waiver_context)
+        except Exception as exc:
+            logger.error("Waiver PDF generation failed for order %s: %s", order_reference, exc)
+            return None, JsonResponse({"success": False, "reason": "PDF generation failed"}, status=500)
+
+        try:
+            waiver_url = upload_waiver_to_s3(pdf_bytes, order_reference)
+        except Exception as exc:
+            logger.error("Waiver S3 upload failed for order %s: %s", order_reference, exc)
+            return None, JsonResponse({"success": False, "reason": "Storage upload failed"}, status=500)
+
+        if email_copy and order.billingEmail:
+            try:
+                from registration.emails import send_waiver_email
+                send_waiver_email(order, pdf_bytes)
+            except Exception as exc:
+                logger.error("Waiver email failed for order %s: %s", order_reference, exc)
+    else:
+        # S3 not configured (local dev) — skip Gotenberg and S3, record a sentinel
+        logger.warning(
+            "WAIVER_S3_BUCKET not configured; recording waiver as signed for order %s "
+            "without PDF storage (local dev mode)",
+            order_reference,
+        )
+        waiver_url = f"local-dev://{order_reference}"
+
+    order.waiverPdfUrl = waiver_url
+    order.save(update_fields=["waiverPdfUrl"])
+
+    logger.info(
+        "Waiver signed and saved for order %s (url=%s)",
+        order_reference, waiver_url,
+    )
+
+    # Push a cart refresh so the admin UI updates
+    try:
+        if terminal_name:
+            mqtt.send_mqtt_message(mqtt.get_topic("web/refresh", name=terminal_name))
+    except Exception:
+        pass
+
+    return waiver_url, None
+
+
+@csrf_exempt
+def sign_waiver(request):
+    """
+    Receive a base64-encoded PNG signature from the iOS register app, generate a
+    signed waiver PDF using Gotenberg, store it in S3, and record the URL on the
+    Order.  Authenticated by the Firebase terminal Bearer token.
+
+    Kept for backward compatibility; the primary flow now uses MQTT (the iOS app
+    publishes to the replyTopic and the admin frontend relays via relay_waiver_signature).
+    """
+    if request.method != "POST":
+        return JsonResponse({"success": False, "reason": "POST required"}, status=405)
+
+    # Authenticate via Firebase Bearer token (same pattern as complete_square_transaction)
+    auth_header = request.headers.get("authorization", "")
+    token = auth_header.removeprefix("Bearer ").strip()
+    if not token:
+        return JsonResponse({"success": False, "reason": "Missing authorization"}, status=401)
+
+    try:
+        terminal = Firebase.objects.get(token=token)
+    except Firebase.DoesNotExist:
+        return JsonResponse({"success": False, "reason": "Unknown token"}, status=401)
+
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        return JsonResponse({"success": False, "reason": "Invalid JSON body"}, status=400)
+
+    order_reference = data.get("orderReference")
+    signature_base64 = data.get("signature")
+    email_copy = bool(data.get("emailCopy", False))
+
+    if not order_reference or not signature_base64:
+        return JsonResponse({"success": False, "reason": "orderReference and signature are required"}, status=400)
+
+    logger.info(
+        "Waiver signature received for order %s from terminal %s (direct HTTP)",
+        order_reference, terminal.name,
+    )
+
+    waiver_url, err = _process_waiver_signature(order_reference, signature_base64, terminal.name, email_copy=email_copy)
+    if err:
+        return err
+    return JsonResponse({"success": True, "waiverUrl": waiver_url})
+
+
+@staff_member_required
+def relay_waiver_signature(request):
+    """
+    Called by the admin frontend after it receives a ``waiverSigned`` MQTT event
+    from the iOS register app.  Uses normal staff-session auth so it works in
+    local development where the iOS device cannot reach the Django server directly.
+    """
+    if request.method != "POST":
+        return JsonResponse({"success": False, "reason": "POST required"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        return JsonResponse({"success": False, "reason": "Invalid JSON body"}, status=400)
+
+    order_reference = data.get("orderReference")
+    signature_base64 = data.get("signature")
+    email_copy = bool(data.get("emailCopy", False))
+
+    if not order_reference or not signature_base64:
+        return JsonResponse({"success": False, "reason": "orderReference and signature are required"}, status=400)
+
+    active = get_terminal_from_request(request)
+    terminal_name = active.name if active else ""
+
+    logger.info(
+        "Waiver signature relay received for order %s (terminal: %s)",
+        order_reference, terminal_name,
+    )
+
+    waiver_url, err = _process_waiver_signature(order_reference, signature_base64, terminal_name, email_copy=email_copy)
+    if err:
+        return err
+    return JsonResponse({"success": True, "waiverUrl": waiver_url})
+
+
+@staff_member_required
+def relay_emergency_contact(request):
+    """
+    Called by the admin frontend after receiving an ``emergencyContactSaved``
+    MQTT event from the terminal.  Saves the emergency contact to the order
+    and triggers a cart refresh.
+    """
+    if request.method != "POST":
+        return JsonResponse({"success": False, "reason": "POST required"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        return JsonResponse({"success": False, "reason": "Invalid JSON body"}, status=400)
+
+    order_reference = data.get("orderReference", "").strip()
+    name = data.get("name", "").strip()
+    relationship = data.get("relationship", "").strip()
+    phone = data.get("phone", "").strip()
+
+    if not all([order_reference, name, relationship, phone]):
+        return JsonResponse({"success": False, "reason": "Missing required fields"}, status=400)
+
+    order = Order.objects.filter(reference=order_reference).first()
+    if not order:
+        return JsonResponse({"success": False, "reason": "Order not found"}, status=404)
+
+    EmergencyContact.objects.update_or_create(
+        order=order,
+        defaults={"name": name, "relationship": relationship, "phone": phone},
+    )
+    logger.info("Emergency contact saved for order %s", order_reference)
+    admin_push_cart_refresh(request)
+    return JsonResponse({"success": True})
+
+
+@staff_member_required
+def clear_waiver(request):
+    """
+    Clear a signed waiver for an order: delete the PDF from S3 (adding a
+    versioned delete marker when bucket versioning is enabled) and unset
+    waiverPdfUrl so the order can be re-signed.  Uses staff-session auth.
+    """
+    if request.method != "POST":
+        return JsonResponse({"success": False, "reason": "POST required"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        return JsonResponse({"success": False, "reason": "Invalid JSON body"}, status=400)
+
+    order_reference = data.get("orderReference")
+    if not order_reference:
+        return JsonResponse({"success": False, "reason": "orderReference is required"}, status=400)
+
+    order = Order.objects.filter(reference=order_reference).first()
+    if not order:
+        return JsonResponse({"success": False, "reason": "Order not found"}, status=404)
+
+    if order.waiverPdfUrl:
+        bucket = getattr(settings, "WAIVER_S3_BUCKET", "")
+        region = getattr(settings, "WAIVER_S3_REGION", "us-east-1")
+        if bucket and not order.waiverPdfUrl.startswith("local-dev://"):
+            try:
+                import boto3
+                boto3.client("s3", region_name=region).delete_object(
+                    Bucket=bucket, Key=waiver_s3_key(order)
+                )
+            except Exception as exc:
+                logger.error("Waiver S3 delete failed for order %s: %s", order_reference, exc)
+                return JsonResponse({"success": False, "reason": "S3 delete failed"}, status=500)
+
+    logger.info("Waiver cleared for order %s", order_reference)
+    order.waiverPdfUrl = None
+    order.save(update_fields=["waiverPdfUrl"])
+
+    # Push a cart refresh so the admin UI updates
+    try:
+        admin_push_cart_refresh(request)
+    except Exception:
+        pass
+
+    return JsonResponse({"success": True})
+
+
+@staff_member_required
+def view_waiver(request):
+    """
+    Generate a short-lived (60-second) presigned S3 GetObject URL for a signed
+    waiver PDF and immediately redirect the browser to it.  The URL expires
+    before it could realistically be reused, making it effectively single-use
+    for the purposes of opening the PDF in a new tab.
+    """
+    reference = request.GET.get("reference")
+    if not reference:
+        return JsonResponse({"success": False, "reason": "reference is required"}, status=400)
+
+    order = Order.objects.filter(reference=reference).first()
+    if not order:
+        return JsonResponse({"success": False, "reason": "Order not found"}, status=404)
+
+    if not order.waiverPdfUrl:
+        return JsonResponse({"success": False, "reason": "No waiver on file"}, status=404)
+
+    if order.waiverPdfUrl.startswith("local-dev://"):
+        return JsonResponse({"success": False, "reason": "No PDF available in local dev mode"}, status=404)
+
+    bucket = getattr(settings, "WAIVER_S3_BUCKET", "")
+    region = getattr(settings, "WAIVER_S3_REGION", "us-east-1")
+
+    if not bucket:
+        return JsonResponse({"success": False, "reason": "S3 not configured"}, status=500)
+
+    key = waiver_s3_key(order)
+
+    try:
+        import boto3
+        s3 = boto3.client("s3", region_name=region)
+        presigned_url = s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": key},
+            ExpiresIn=60,
+        )
+    except Exception as exc:
+        logger.error("Waiver presigned URL generation failed for order %s: %s", reference, exc)
+        return JsonResponse({"success": False, "reason": "Could not generate view URL"}, status=500)
+
+    logger.info("Waiver presigned URL generated for order %s", reference)
+    return HttpResponseRedirect(presigned_url)

@@ -168,6 +168,14 @@ export const CartBadge: Component<{
                 {props.badge.abandoned}
               </span>
 
+              <Show when={props.badge.checkedInDate}>
+                {(date) => (
+                  <span class="badge text-bg-danger">
+                    Checked in {new Date(date()).toLocaleString()}
+                  </span>
+                )}
+              </Show>
+
               <Show when={props.badge.holdType}>
                 <span class="badge text-bg-danger">{props.badge.holdType}</span>
               </Show>

@@ -57,7 +57,7 @@
         contact <a href="mailto:{{ event.dealerEmail }}">{{ event.dealerEmail }}</a>. Required fields are marked
         with a red asterisk (<span class="text-danger">*</span>).</p>
 
-      {% show_attendee_form attendee=badge.attendee emailOptions=True event=event %}
+      {% show_attendee_form attendee=badge.attendee emailOptions=event.emailOptions event=event %}
 
       <div class="row mb-3">
         <label for="add1" class="col-sm-3 col-form-label">Badge Name <span class="text-danger">*</span></label>

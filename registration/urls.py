@@ -210,6 +210,26 @@ urlpatterns = [
         name="assign_badge_number",
     ),
     path(
+        "onsite/admin/check_in",
+        registration.views.onsite_admin.mark_checked_in,
+        name="mark_checked_in",
+    ),
+    path(
+        "onsite/admin/badge/number/add",
+        registration.views.onsite_admin.add_onsite_badge_number,
+        name="onsite_add_badge_number",
+    ),
+    path(
+        "onsite/admin/badge/number/remove",
+        registration.views.onsite_admin.remove_onsite_badge_number,
+        name="onsite_remove_badge_number",
+    ),
+    path(
+        "onsite/admin/order_search",
+        registration.views.onsite_admin.onsite_admin_search_orders,
+        name="onsite_admin_search_orders",
+    ),
+    path(
         "onsite/admin/badge/print",
         registration.views.onsite_admin.onsite_print_badges,
         name="onsite_print_badges",
@@ -361,5 +381,40 @@ urlpatterns = [
         "oauth/square",
         registration.views.onsite_admin.oauth_square,
         name="oauth_square",
+    ),
+    path(
+        "onsite/admin/waiver/prompt",
+        registration.views.onsite_admin.prompt_waiver,
+        name="onsite_prompt_waiver",
+    ),
+    path(
+        "onsite/admin/waiver/sign",
+        registration.views.onsite_admin.sign_waiver,
+        name="onsite_sign_waiver",
+    ),
+    path(
+        "onsite/admin/waiver/relay",
+        registration.views.onsite_admin.relay_waiver_signature,
+        name="onsite_relay_waiver_signature",
+    ),
+    path(
+        "onsite/admin/waiver/clear",
+        registration.views.onsite_admin.clear_waiver,
+        name="onsite_clear_waiver",
+    ),
+    path(
+        "onsite/admin/waiver/view",
+        registration.views.onsite_admin.view_waiver,
+        name="onsite_view_waiver",
+    ),
+    path(
+        "onsite/admin/emergency-contact/prompt",
+        registration.views.onsite_admin.prompt_emergency_contact,
+        name="onsite_prompt_emergency_contact",
+    ),
+    path(
+        "onsite/admin/emergency-contact/relay",
+        registration.views.onsite_admin.relay_emergency_contact,
+        name="onsite_relay_emergency_contact",
     ),
 ]

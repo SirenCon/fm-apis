@@ -64,7 +64,7 @@
   </div>
 </div>
 
-{% if event.collectAddress %}
+{% if event.collectAddress or price_level_is_vendor %}
 <div class="row mb-3">
   <label for="add1" class="col-sm-3 col-form-label">Address <span class="text-danger">*</span></label>
   <div class="col-sm-9">
@@ -167,7 +167,9 @@
     </div>
     <input type="hidden" name="birthDate" id="birthDate" value="{{attendee.birthdate|date:'Y-m-d'}}{{ attendee.dob }}">
     <p class="mt-1">
+      {% if SC_FALSE %}
       <button type="button" class="btn btn-link btn-sm p-0" data-bs-toggle="modal" data-bs-target="#ageModal">Why do we need this?</button>
+      {% endif %}
     </p>
   </div>
   <div class="offset-sm-3 col-sm-9">

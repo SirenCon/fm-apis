@@ -184,6 +184,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'maintenance_mode.context_processors.maintenance_mode',
                 'registration.context_processors.square_environment',
+                'registration.context_processors.sirencon',
                 'django_admin_env_notice.context_processors.from_settings',
             ],
         },
@@ -408,6 +409,7 @@ SQUARE_LOCATION_ID = os.environ.get('SQUARE_LOCATION_ID')
 SQUARE_CURRENCY = os.getenv('SQUARE_CURRENCY', 'USD')
 SQUARE_ENVIRONMENT = os.getenv('SQUARE_ENVIRONMENT', 'production')  # Or "sandbox"
 SQUARE_WEBHOOK_SIGNATURE_KEY = os.getenv('SQUARE_WEBHOOK_SIGNATURE_KEY', 'unset')
+SQUARE_WEBHOOK_URL = os.getenv('SQUARE_WEBHOOK_URL', '')
 
 # Sandbox values - DO NOT check in production credentials
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
@@ -456,3 +458,4 @@ GOTENBERG_HOST = os.getenv('GOTENBERG_HOST', None)
 DJANGO_VITE_STATIC_URL_PREFIX = "bundler"
 
 VALIDATE_TEMPLATES_IGNORE_APPS = ["allauth"]
+REPO_URL = os.getenv('REPO_URL', 'https://github.com/furthemore/APIS')

@@ -9,7 +9,7 @@
       <a href="mailto:{{ event.staffEmail }}">{{ event.staffEmail }}</a>
     </p>
     <p>
-      <a href="{% url 'registration:index' %}">Back to Main Page</a>
+      <a href="{{ homeRedirect }}">Back to Main Page</a>
     </p>
   </div>
 {% endblock %}

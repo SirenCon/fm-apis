@@ -37,6 +37,7 @@ import { IconAndLabel } from "@components/icon-and-label";
 import { useCartHistory } from "../utils";
 import { CartActions } from "./cart-actions";
 import { CartEntries } from "./cart-entries";
+import { OrderCheckIn, useTerminalReplies } from "./order-check-in";
 
 export const Cart: Component<{
   clearSearch(): void;
@@ -92,6 +93,8 @@ export const Cart: Component<{
 
     removeBadgeFromCart.mutate(lastBadge.id);
   });
+
+  useTerminalReplies(mqtt);
 
   const receiveTransfer = async () => {
     const transfer = takeNextTransfer();
@@ -218,6 +221,10 @@ export const Cart: Component<{
           entries={cart.data}
           clearSearch={props.clearSearch}
           setReadyForNext={props.setReadyForNext}
+        />
+        <OrderCheckIn
+          entries={cart.data}
+          onCheckedIn={() => props.setReadyForNext(true)}
         />
       </div>
 

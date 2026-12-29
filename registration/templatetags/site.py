@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 import datetime
+import os
 import uuid
 
 from django import template
+from django.conf import settings
 from django.contrib.sites.models import Site
 
 register = template.Library()

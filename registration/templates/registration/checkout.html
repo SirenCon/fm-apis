@@ -6,8 +6,10 @@
 {% block content %}
   {% if orderItems %}
     <h1>Checkout</h1>
+    {% if event.multiAttendeeCarts %}
     <h3>Add another attendee to your order, or checkout</h3>
-    <div id="alert-bar" class="alert alert-danger d-none" role="alert"><b>Test alert....</b></div>
+    {% endif %}
+    <div id="alert-bar" class="alert alert-danger alert-hidden" role="alert"><b>Test alert....</b></div>
     <hr>
 
     <h3>Your Order</h3>
@@ -74,11 +76,13 @@
 
     <br/>
     {% if not discount.newStaffEvent and not discount.staffEvent %}
+      {% if event.multiAttendeeCarts %}
       <a class="btn btn-primary me-2" id="addAnother">Add Another Attendee</a>
+      {% endif %}
       <a class="btn btn-danger" id="cancel">Cancel Registration</a>
     {% endif %}
 
-    {% if hasMinors %}
+    {% if SC_FALSE %}
       <hr/>
       <h3>Important Information About Minor Registration</h3>
       <div class="row">
@@ -94,7 +98,7 @@
     {% endif %}
 
     <hr/>
-    {% if total > 0 %}
+    {% if total > 0 or minimum_org_donation > 0 %}
 
       {% if not discount %}
         <h3>Discount</h3>
@@ -112,14 +116,14 @@
 
       <form class="row g-3" novalidate>
 
-        <h3>Extra Donations</h3>
+        <h3>Required Free-Will Donation</h3>
         <p class="ms-2">
           {% if event.charity %}
             If you would like to make an extra gift to our annual charity,
             {% if event.charity.url %}<a href="{{ event.charity.url }}">{{ event.charity }}</a>{% else %}{{ event.charity }}{% endif %},
             or to the convention, please enter it below.
           {% else %}
-            If you would like to make an extra gift to the convention, please enter it below.
+            The $8 admission fee Goes directly to Camp Tesomas/The Samoset Council. We ask you to include a donation in the amount of your choosing below, to help us Fund the Event. SirenCon as an event operates 100% on donations. We thank you for your donation!
           {% endif %}
         </p>
 
@@ -141,17 +145,42 @@
         {% endif %}
 
         <div class="row mb-3">
-          <label for="donateOrg" class="col-sm-3 col-form-label">Donate to {{ event }}</label>
+          <label for="donateOrg" class="col-sm-3 col-form-label">Donate to {{ event }} <span class="text-danger">*</span></label>
           <div class="col-sm-4">
             <div class="input-group">
               <span class="input-group-text">$</span>
-              <input type="number" min="0" step="1" pattern="^\d+(?:\.\d{0,2})?$" placeholder="0.00"
-                     id="donateOrg" class="form-control validate"/>
-              <div class="invalid-feedback">Please use only numbers and a decimal.</div>
+              <input type="number" min="{{ minimum_org_donation }}" step="1" pattern="^\d+(?:\.\d{0,2})?$" placeholder="{{ minimum_org_donation }}"
+                     id="donateOrg" class="form-control validate" required/>
+              <div class="invalid-feedback" id="donateOrgError">Please enter a donation using only numbers and a decimal.</div>
             </div>
           </div>
           <div class="offset-sm-3 col-sm-9">
             <div class="invalid-feedback with-errors"></div>
+          </div>
+        </div>
+        <hr/>
+
+        <h3>Emergency Contact Information</h3>
+        <p class="ms-2">Please provide the name and phone number of someone we can contact in case of an emergency during the event.</p>
+        <div class="row mb-3">
+          <label for="ecName" class="col-sm-3 col-form-label">Name <span class="text-danger">*</span></label>
+          <div class="col-sm-9">
+            <input type="text" id="ecName" name="ecName" placeholder="Full Name" class="form-control validate" required/>
+            <div class="invalid-feedback">Emergency contact name is required.</div>
+          </div>
+        </div>
+        <div class="row mb-3">
+          <label for="ecRelationship" class="col-sm-3 col-form-label">Relationship <span class="text-danger">*</span></label>
+          <div class="col-sm-9">
+            <input type="text" id="ecRelationship" name="ecRelationship" placeholder="e.g. Parent, Spouse, Friend" class="form-control validate" required/>
+            <div class="invalid-feedback">Emergency contact relationship is required.</div>
+          </div>
+        </div>
+        <div class="row mb-3">
+          <label for="ecPhone" class="col-sm-3 col-form-label">Phone Number <span class="text-danger">*</span></label>
+          <div class="col-sm-9">
+            <input type="tel" id="ecPhone" name="ecPhone" placeholder="Phone Number" class="form-control validate" required/>
+            <div class="invalid-feedback">Emergency contact phone number is required.</div>
           </div>
         </div>
         <hr/>
@@ -241,7 +270,7 @@
             </div>
             <div class="col-sm-5">
               <select class="form-select addr-states" id="state" data-country-id="country"
-                      data-default="VA" name="state" required></select>
+                      data-default="WI" name="state" required></select>
             </div>
             <div class="offset-sm-3 col-sm-9">
               <div class="invalid-feedback with-errors"></div>
@@ -272,6 +301,32 @@
     {% else %}
 
       {% csrf_token %}
+      <form id="emergency-contact-form" novalidate>
+        <h3>Emergency Contact Information</h3>
+        <p class="ms-2">Please provide the name and phone number of someone we can contact in case of an emergency during the event.</p>
+        <div class="row mb-3">
+          <label for="ecName" class="col-sm-3 col-form-label">Name <span class="text-danger">*</span></label>
+          <div class="col-sm-9">
+            <input type="text" id="ecName" name="ecName" placeholder="Full Name" class="form-control" required/>
+            <div class="invalid-feedback">Emergency contact name is required.</div>
+          </div>
+        </div>
+        <div class="row mb-3">
+          <label for="ecRelationship" class="col-sm-3 col-form-label">Relationship <span class="text-danger">*</span></label>
+          <div class="col-sm-9">
+            <input type="text" id="ecRelationship" name="ecRelationship" placeholder="e.g. Parent, Spouse, Friend" class="form-control" required/>
+            <div class="invalid-feedback">Emergency contact relationship is required.</div>
+          </div>
+        </div>
+        <div class="row mb-3">
+          <label for="ecPhone" class="col-sm-3 col-form-label">Phone Number <span class="text-danger">*</span></label>
+          <div class="col-sm-9">
+            <input type="tel" id="ecPhone" name="ecPhone" placeholder="Phone Number" class="form-control" required/>
+            <div class="invalid-feedback">Emergency contact phone number is required.</div>
+          </div>
+        </div>
+        <hr/>
+      </form>
       <div class="row">
         <div class="col-sm-3 offset-sm-9 col-12">
           <button class="btn btn-primary w-100" id="checkout">Checkout</button>
@@ -291,7 +346,7 @@
 
 
 {% block javascript %}
-  {% if total > 0 %}
+  {% if total > 0 or minimum_org_donation > 0 %}
     {% if SQUARE_ENVIRONMENT == "sandbox" %}
       <script type="text/javascript" src="https://sandbox.web.squarecdn.com/v1/square.js"></script>
     {% else %}
@@ -315,19 +370,31 @@
       /* Application data */
       let cart_total = {{ total|default:0 }};
       let paid_total = {{ paid_total|default:0 }};
+      const MINIMUM_ORG_DONATION = {{ minimum_org_donation|default:0 }};
   </script>
   <script type="application/javascript" src="{% static 'js/checkout.js' %}"></script>
-  {% if total > 0 %}
+  {% if total > 0 or minimum_org_donation > 0 %}
     <script type="application/javascript" src="{% static 'js/payments.js' %}"></script>
   {% else %}
     <script type="application/javascript">
         async function checkout(event) {
             event.preventDefault();
+            const contactForm = document.getElementById('emergency-contact-form');
+            if (!contactForm.checkValidity()) {
+                contactForm.classList.add('was-validated');
+                return;
+            }
             const checkoutButton = document.getElementById('checkout');
             checkoutButton.disabled = true;
             hideAlert();
 
-            const body = JSON.stringify({});
+            const body = JSON.stringify({
+                emergencyContact: {
+                    name: document.getElementById('ecName').value,
+                    relationship: document.getElementById('ecRelationship').value,
+                    phone: document.getElementById('ecPhone').value,
+                },
+            });
             try {
                 const response = await postJSON(URL_REGISTRATION_CHECKOUT, body);
                 if (response.ok) {

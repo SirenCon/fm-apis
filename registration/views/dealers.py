@@ -78,6 +78,7 @@ def new_dealer(request):
     tz = timezone.get_current_timezone()
     today = datetime.now(tz=tz)
     context = {"event": event, "venue": venue, "form_type": form_type}
+
     if event.dealerRegStart <= today <= event.dealerRegEnd:
         return render(request, "registration/dealer/dealer-form.html", context)
     elif event.dealerRegStart >= today:

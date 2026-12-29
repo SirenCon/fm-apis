@@ -45,12 +45,13 @@
       with a red asterisk (<span class="text-danger">*</span>).</p>
     <hr>
 
-    {% show_attendee_form event=event emailOptions=True attendee=request.GET %}
+    {% show_attendee_form event=event emailOptions=event.emailOptions attendee=request.GET %}
 
     <h2>Registration Info</h2>
     <p>Select your registration options and level.</p>
     <hr>
 
+    {% if event.hasBadges %}
     <div class="row mb-3">
       <label for="badgeName" class="col-sm-3 col-form-label">Badge Name <span class="text-danger">*</span></label>
       <div class="col-sm-9">
@@ -62,6 +63,7 @@
       </div>
     </div>
 
+    {% endif %}
     <div id="levelContainerAlert" class="alert alert-danger d-none">
       <b>No price levels have been set up yet!</b>
       If you are the site administrator, you'll need to <a href="{% url 'admin:registration_pricelevel_add' %}">add

@@ -6,7 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="static-url" content="{% get_static_prefix %}">
   <link href="{% static 'css/bs5-darkly.min.css' %}" rel="stylesheet">
+  {% if SQUARE_ENVIRONMENT == "production" %}
   <link rel="shortcut icon" type="image/png" href="{% static 'favicon.ico' %}">
+  {% else %}
+  <link rel="shortcut icon" type="image/png" href="{% static 'favicon_blue.ico' %}">
+  {% endif %}
   <script
       src="https://browser.sentry-cdn.com/8.51.0/bundle.min.js"
       integrity="sha384-UOoDPZa8zKe2+XR6MQctS46ElT1RITQSH47kT4eyprRgzqtUHu7xEGJCPQFZgre6"

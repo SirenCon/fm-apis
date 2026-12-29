@@ -54,13 +54,103 @@
     </table>
 
     <div class="mb-3">
+      {% if event.multiAttendeeCarts %}
       <a class="btn btn-primary me-2" id="addAnother">Add Another Attendee</a>
+      {% endif %}
       <a class="btn btn-secondary" id="cancel">Cancel Registration</a>
     </div>
 
     <hr/>
 
     <form class="row g-3" novalidate>
+      <h3>Billing Address</h3>
+      <div class="row mb-3">
+        <label for="cc_firstname" class="col-sm-3 col-form-label">First Name <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="cc_firstname" name="cc_firstname" placeholder="First Name" class="form-control" required/>
+          <div class="invalid-feedback">First name is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="cc_lastname" class="col-sm-3 col-form-label">Last Name <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="cc_lastname" name="cc_lastname" placeholder="Last Name" class="form-control" required/>
+          <div class="invalid-feedback">Last name is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="billing_email" class="col-sm-3 col-form-label">Email <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="email" id="billing_email" name="billing_email" placeholder="Email Address" class="form-control" required/>
+          <div class="invalid-feedback">Email is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="address1" class="col-sm-3 col-form-label">Address <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="address1" name="address1" placeholder="Street Address" class="form-control" required/>
+          <div class="invalid-feedback">Address is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="address2" class="col-sm-3 col-form-label">Address 2</label>
+        <div class="col-sm-9">
+          <input type="text" id="address2" name="address2" placeholder="Apt, Suite, etc. (optional)" class="form-control"/>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="city" class="col-sm-3 col-form-label">City <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="city" name="city" placeholder="City" class="form-control" required/>
+          <div class="invalid-feedback">City is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="state" class="col-sm-3 col-form-label">State <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="state" name="state" placeholder="State / Province" class="form-control" required/>
+          <div class="invalid-feedback">State is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="country" class="col-sm-3 col-form-label">Country <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="country" name="country" placeholder="Country" class="form-control" required/>
+          <div class="invalid-feedback">Country is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="postal" class="col-sm-3 col-form-label">Postal Code <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="postal" name="postal" placeholder="Postal Code" class="form-control" required/>
+          <div class="invalid-feedback">Postal code is required.</div>
+        </div>
+      </div>
+      <hr/>
+      <h3>Emergency Contact Information</h3>
+      <p class="ms-2">Please provide the name and phone number of someone we can contact in case of an emergency during the event.</p>
+      <div class="row mb-3">
+        <label for="ec_name" class="col-sm-3 col-form-label">Name <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="ec_name" name="ec_name" placeholder="Full Name" class="form-control" required/>
+          <div class="invalid-feedback">Emergency contact name is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="ec_relationship" class="col-sm-3 col-form-label">Relationship <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="text" id="ec_relationship" name="ec_relationship" placeholder="e.g. Parent, Spouse, Friend" class="form-control" required/>
+          <div class="invalid-feedback">Emergency contact relationship is required.</div>
+        </div>
+      </div>
+      <div class="row mb-3">
+        <label for="ec_phone" class="col-sm-3 col-form-label">Phone Number <span class="text-danger">*</span></label>
+        <div class="col-sm-9">
+          <input type="tel" id="ec_phone" name="ec_phone" placeholder="Phone Number" class="form-control" required/>
+          <div class="invalid-feedback">Emergency contact phone number is required.</div>
+        </div>
+      </div>
+      <hr/>
       <h3>Extra Donations</h3>
       <p>
         {% if event.charity %}
@@ -134,7 +224,22 @@
               "url": "{% url 'registration:checkout' %}",
               "data": JSON.stringify({
                   'onsite': true,
-                  'billingData': {},
+                  'billingData': {
+                      'cc_firstname': $("#cc_firstname").val(),
+                      'cc_lastname': $("#cc_lastname").val(),
+                      'email': $("#billing_email").val(),
+                      'address1': $("#address1").val(),
+                      'address2': $("#address2").val(),
+                      'city': $("#city").val(),
+                      'state': $("#state").val(),
+                      'country': $("#country").val(),
+                      'postal': $("#postal").val()
+                  },
+                  'emergencyContact': {
+                      'name': $("#ec_name").val(),
+                      'relationship': $("#ec_relationship").val(),
+                      'phone': $("#ec_phone").val()
+                  },
                   'charityDonation': $("#donateCharity").val(),
                   'orgDonation': $("#donateOrg").val()
               }),

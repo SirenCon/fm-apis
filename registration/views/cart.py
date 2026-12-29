@@ -20,7 +20,7 @@ def get_cart(request):
     discount = request.session.get("discount", "")
     event = Event.objects.get(default=True)
     if not sessionItems and not sessionOrderItems:
-        context = {"orderItems": [], "total": 0, "discount": {}, "event": event}
+        context = {"orderItems": [], "total": 0, "discount": {}, "event": event, "minimum_org_donation": 0.00}
         request.session.flush()
     elif sessionOrderItems:
         orderItems = list(OrderItem.objects.filter(id__in=sessionOrderItems))
@@ -31,11 +31,19 @@ def get_cart(request):
         total, total_discount = ordering.get_total([], orderItems, discount)
 
         hasMinors = False
+        minimum_org_donation = 0.00
         for item in orderItems:
+            # Not badge.effectiveLevel(), which has no level until an order is paid.
+            level = item.priceLevel
+            if level and (level.minimumOrgDonation or 0) > minimum_org_donation:
+                minimum_org_donation = level.minimumOrgDonation
+
             if item.badge.isMinor():
                 item.isMinor = True
                 hasMinors = True
-                break
+
+        if discount and discount.waiveRequiredDonation:
+            minimum_org_donation = 0.00
 
         paid_total = item.badge.paidTotal()
 
@@ -47,9 +55,11 @@ def get_cart(request):
             "paid_total": paid_total,
             "discount": discount,
             "hasMinors": hasMinors,
+            "minimum_org_donation": minimum_org_donation,
         }
 
     elif sessionItems:
+        minimum_org_donation = 0.00
         cartItems = list(Cart.objects.filter(id__in=sessionItems))
         orderItems = []
         if discount:
@@ -91,6 +101,10 @@ def get_cart(request):
 
             pdp = cartJson["priceLevel"]
             priceLevel = PriceLevel.objects.get(id=pdp["id"])
+
+            if priceLevel.minimumOrgDonation and priceLevel.minimumOrgDonation > minimum_org_donation:
+                minimum_org_donation = priceLevel.minimumOrgDonation
+
             pdo = pdp["options"]
             options = []
             for option in pdo:
@@ -116,6 +130,9 @@ def get_cart(request):
             }
             orderItems.append(orderItem)
 
+        if discount and discount.waiveRequiredDonation:
+            minimum_org_donation = 0.00
+
         context = {
             "event": event,
             "orderItems": orderItems,
@@ -123,6 +140,7 @@ def get_cart(request):
             "total_discount": total_discount,
             "discount": discount,
             "hasMinors": hasMinors,
+            "minimum_org_donation": minimum_org_donation,
         }
     return render(request, "registration/checkout.html", context)
 
@@ -134,19 +152,25 @@ def saveCart(cart):
     evt = post_data["event"]
 
     event = Event.objects.get(name=evt)
+    price_level = PriceLevel.objects.get(id=int(pdp["id"]))
 
-    form = AttendeeForm.from_pda(pda, event)
+    form = AttendeeForm.from_pda(
+        pda, event, collect_address=event.collectAddress or price_level.isVendor
+    )
     attendee: Attendee = form.save()
 
+    if event.hasBadges:
+        badge_name = pda["badgeName"]
+    else:
+        badge_name = attendee.preferredName or attendee.firstName
+
     badge = Badge.objects.create(
-        badgeName=pda["badgeName"],
+        badgeName=badge_name,
         event=event,
         attendee=attendee,
         signature_svg=pda.get("signature_svg"),
         signature_bitmap=pda.get("signature_bitmap"),
     )
-
-    price_level = PriceLevel.objects.get(id=int(pdp["id"]))
 
     via = "WEB"
     if post_data["attendee"].get("onsite", False):
@@ -176,12 +200,21 @@ def add_to_cart(request):
     event = Event.objects.get(default=True)
 
     pda = post_data["attendee"]
+    pdp = post_data["priceLevel"]
 
-    attendee_form = AttendeeForm.from_pda(pda, event)
+    # Must match saveCart(), which runs after the customer has been charged.
+    price_level = PriceLevel.objects.filter(id=pdp["id"]).first()
+    if price_level is None:
+        return common.abort(400, "Unknown price level")
+
+    attendee_form = AttendeeForm.from_pda(
+        pda, event, collect_address=event.collectAddress or price_level.isVendor
+    )
     if not attendee_form.is_valid():
         return common.abort(400, attendee_form.errors.as_text())
 
     badge_form = BadgeForm(
+        require_badge_name=event.hasBadges,
         data={
             "badgeName": pda.get("badgeName"),
             "signature_svg": pda.get("signature_svg"),

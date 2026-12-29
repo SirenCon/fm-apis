@@ -10,6 +10,8 @@ from registration.forms import OrderForm
 from registration.models import *
 from registration.payments import charge_payment
 
+from .attendee import check_if_option_is_sold_out
+from .cart import saveCart
 from . import cart, common
 
 logger = logging.getLogger(__name__)
@@ -65,7 +67,7 @@ def do_checkout(
 
         if cartItems:
             for item in cartItems:
-                order_item = cart.saveCart(item)
+                order_item = saveCart(item)
                 order_item.order = order
                 order_item.save()
         elif orderItems:
@@ -110,7 +112,7 @@ def doZeroCheckout(discount, cartItems, orderItems):
 
     if cartItems:
         for item in cartItems:
-            orderItem = cart.saveCart(item)
+            orderItem = saveCart(item)
             orderItem.order = order
             orderItem.save()
     elif orderItems:
@@ -283,10 +285,55 @@ def checkout(request):
     if not cart_items and not order_items:
         return common.abort(400, "There is nothing in your cart!")
 
-    if subtotal == 0:
+    minimum_org_donation = 0.00
+    for item in order_items:
+        level = item.priceLevel
+        if level and (level.minimumOrgDonation or 0) > minimum_org_donation:
+            minimum_org_donation = level.minimumOrgDonation
+
+    for cart in (cart_items or []):
+        postData = json.loads(cart.formData)
+        priceLevel = postData["priceLevel"]
+
+        for postDataOption in priceLevel["options"]:
+            option = PriceLevelOption.objects.get(id=int(postDataOption["id"]))
+
+            if option.quantity is None:
+                continue
+
+            if not check_if_option_is_sold_out(option):
+                continue
+
+            return common.abort(400, {
+                "apisError": f"{option.optionName} is sold out. Please remove it from your cart."
+            })
+
+    porg = Decimal(post_data.get("orgDonation") or "0.00")
+
+    if discount and discount.waiveRequiredDonation:
+        minimum_org_donation = 0.00
+
+    if porg < 0:
+        porg = 0
+
+    if porg < minimum_org_donation:
+        return common.abort(400, {"apisError": f"A minimum of ${minimum_org_donation} donation is required."})
+
+    if subtotal == 0 and not porg:
         status, message, order = doZeroCheckout(discount, cart_items, order_items)
         if not status:
             return common.abort(400, message)
+
+        ec_data = post_data.get("emergencyContact")
+        if ec_data and ec_data.get("name"):
+            EmergencyContact.objects.update_or_create(
+                order=order,
+                defaults={
+                    "name": ec_data["name"],
+                    "relationship": ec_data.get("relationship", ""),
+                    "phone": ec_data.get("phone", ""),
+                },
+            )
 
         existing_order_item = order.orderitem_set.first()
         if existing_order_item:
@@ -295,12 +342,9 @@ def checkout(request):
         tasks.send_registration_email_task.delay(order.id, order.billingEmail)
         return common.success()
 
-    porg = Decimal(post_data.get("orgDonation") or "0.00")
     pcharity = Decimal(post_data.get("charityDonation") or "0.00")
     pbill = post_data["billingData"]
 
-    if porg < 0:
-        porg = 0
     if pcharity < 0:
         pcharity = 0
 
@@ -316,13 +360,21 @@ def checkout(request):
             orgDonation=porg,
             charityDonation=pcharity,
             billingType=Order.UNPAID,
+            billingName=f"{pbill.get('cc_firstname', '')} {pbill.get('cc_lastname', '')}".strip(),
+            billingAddress1=pbill.get("address1", ""),
+            billingAddress2=pbill.get("address2", ""),
+            billingCity=pbill.get("city", ""),
+            billingState=pbill.get("state", ""),
+            billingCountry=pbill.get("country", ""),
+            billingPostal=pbill.get("postal", ""),
+            billingEmail=pbill.get("email", ""),
         )
         order.status = "Onsite Pending"
         order.save()
 
         if cart_items:
             for item in cart_items:
-                order_item = cart.saveCart(item)
+                order_item = saveCart(item)
                 order_item.order = order
                 order_item.save()
 
@@ -338,6 +390,17 @@ def checkout(request):
         )
 
     if status:
+        ec_data = post_data.get("emergencyContact")
+        if ec_data and ec_data.get("name"):
+            EmergencyContact.objects.update_or_create(
+                order=order,
+                defaults={
+                    "name": ec_data["name"],
+                    "relationship": ec_data.get("relationship", ""),
+                    "phone": ec_data.get("phone", ""),
+                },
+            )
+
         existing_order_item = order.orderitem_set.first()
         if existing_order_item:
             add_attendee_to_assistant(request, existing_order_item.badge.attendee)

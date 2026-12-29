@@ -5,6 +5,7 @@
 <p>If your department and/or title are not correct, contact the Staff Services department to have it corrected.</p>
 {% endif %}
 
+{% if event.hasBadges %}
 <div class="row mb-3">
   <label for="badgeName" class="col-sm-3 col-form-label">Badge Name <span class="text-danger">*</span></label>
   <div class="col-sm-9">
@@ -16,6 +17,7 @@
     <div class="invalid-feedback with-errors"></div>
   </div>
 </div>
+{% endif %}
 
 {% if staff %}
 <div class="row mb-3">

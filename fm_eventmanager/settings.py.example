@@ -145,6 +145,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'maintenance_mode.context_processors.maintenance_mode',
                 'registration.context_processors.square_environment',
+                'registration.context_processors.sirencon',
                 'django_admin_env_notice.context_processors.from_settings',
             ],
         },
@@ -310,3 +311,16 @@ DJANGO_VITE_STATIC_URL_PREFIX = "bundler"
 DJANGO_VITE_DEV_MODE = True
 
 VALIDATE_TEMPLATES_IGNORE_APPS = ["allauth"]
+# Digital waiver storage (AWS S3)
+# Set WAIVER_S3_BUCKET to your S3 bucket name.  Leave empty ("") to skip PDF
+# generation and S3 upload entirely — useful for local development; a sentinel
+# URL is stored on the order so it is still marked as signed.
+#
+# boto3 reads AWS credentials from the environment — set these on Linode (and
+# in your local shell when testing S3 uploads):
+#   AWS_ACCESS_KEY_ID=AKIAxxxxxxxxxxxxxxxx
+#   AWS_SECRET_ACCESS_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#   AWS_DEFAULT_REGION=us-east-1  # optional; overridden by WAIVER_S3_REGION
+WAIVER_S3_BUCKET = ""  # e.g. "my-org-waivers"
+WAIVER_S3_REGION = "us-east-1"
+WAIVER_S3_PREFIX = "waivers/"  # key prefix / "folder" inside the bucket

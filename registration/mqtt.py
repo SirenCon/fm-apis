@@ -14,8 +14,6 @@ from registration.models import Firebase
 FORMAT_TOPIC_SYS_RE = re.compile(r"^\$")
 FORMAT_TOPIC_WILDCARD_RE = re.compile(r"[\#\+ /]")
 
-BASE_TOPIC = "apis"
-
 logger = logging.getLogger(__name__)
 
 
@@ -30,7 +28,8 @@ def get_topic(*args: str, name: str) -> str:
     """Build a topic for a given device.
 
     Wildcard segments are allowed."""
-    segments = [BASE_TOPIC, format_topic(name)] + [
+    base_topic = getattr(settings, "MQTT_BASE_TOPIC", "apis")
+    segments = [base_topic, format_topic(name)] + [
         format_topic(segment, allow_wildcard=True) for segment in args
     ]
     return "/".join(segments)
@@ -43,6 +42,8 @@ def get_payment_token(firebase: Firebase) -> dict:
         get_topic("web/notify/alert", name=str(firebase.name)),
         get_topic("web/notify/payment", name=str(firebase.name)),
         get_topic("web/notify/scan/raw", name=str(firebase.name)),
+        get_topic("web/notify/waiver", name=str(firebase.name)),
+        get_topic("web/notify/emergencycontact", name=str(firebase.name)),
     ]
 
     user = format_topic(str(firebase.name))

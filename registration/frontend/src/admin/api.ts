@@ -1,4 +1,9 @@
-import { QueryClient, queryOptions, useMutation } from "@tanstack/solid-query";
+import {
+  QueryClient,
+  type UseMutationResult,
+  queryOptions,
+  useMutation,
+} from "@tanstack/solid-query";
 import type Big from "big.js";
 import type { AfterResponseHook } from "ky";
 import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
@@ -104,12 +109,7 @@ export type SelectedTerminal = {
 };
 
 export type BadgeState =
-  | "Staff"
-  | "Dealer"
-  | "Paid"
-  | "Unpaid"
-  | "Comp"
-  | "Abandoned";
+  "Staff" | "Dealer" | "Paid" | "Unpaid" | "Comp" | "Abandoned";
 
 export type Badge = {
   id: number;
@@ -145,6 +145,13 @@ export type BadgeCart = Badge & {
   attendee_options: AttendeeOption[];
   reference: string;
   staff?: Staff;
+  checkedInDate?: string;
+  wristBandCountPickedUp?: number;
+  cabinAssignment?: string;
+  campsiteAssignment?: string;
+  assignedBadgeNumbers: number[];
+  waiverPdfUrl?: string;
+  hasEmergencyContact: boolean;
 };
 
 export type EffectiveLevel = {
@@ -190,6 +197,11 @@ export type SearchResults = {
 export type BadgeResult = Badge & {
   editUrl: string;
   attendee: Attendee;
+  orderReference?: string;
+  checkedInDate?: string;
+  wristBandCountPickedUp?: number;
+  cabinAssignment?: string;
+  campsiteAssignment?: string;
 };
 
 export type Attendee = {
@@ -533,9 +545,10 @@ const printBadges = async (
   const searchParams = ids.map((id) => ["id", id]);
 
   const printData = await adminApi
-    .post<
-      FallibleRequest<BadgePrintResponse>
-    >("registration/onsite/admin/badge/print", { searchParams })
+    .post<FallibleRequest<BadgePrintResponse>>(
+      "registration/onsite/admin/badge/print",
+      { searchParams },
+    )
     .json();
 
   return printData;
@@ -912,3 +925,95 @@ export const useEditBadge = () =>
       },
     };
   });
+
+export type CheckInParams = {
+  orderReference: string;
+  wristBandCount: number;
+  cabinNumber: string;
+  campsite: string;
+};
+
+export type BadgeNumberParams = {
+  orderReference: string;
+  badgeNumber: number;
+};
+
+export type WaiverSignature = {
+  orderReference: string;
+  signature: string;
+  emailCopy?: boolean;
+};
+
+export type EmergencyContactParams = {
+  orderReference: string;
+  name: string;
+  relationship: string;
+  phone: string;
+};
+
+// Staff need to see why these were refused, so read the reason from the body
+// instead of letting ky replace it with a generic HTTP error.
+const orderAction = <T>(
+  path: string,
+  method: "get" | "post",
+): (() => UseMutationResult<void, Error, T>) => {
+  return () =>
+    useMutation(() => ({
+      mutationKey: [...KEY_PREFIX, "order", path],
+      mutationFn: async (params: T) => {
+        const resp: FallibleRequest<object> = await adminApi(
+          `registration/onsite/admin/${path}`,
+          {
+            method,
+            throwHttpErrors: false,
+            ...(method === "get"
+              ? { searchParams: params as Record<string, string> }
+              : { json: params }),
+          },
+        ).json();
+        checkFallibleResponse(resp);
+      },
+      onSuccess: async (_data, _variables, _result, context) => {
+        await invalidateCart(context.client);
+      },
+    }));
+};
+
+export const useCheckIn = orderAction<CheckInParams>("check_in", "post");
+export const useAddBadgeNumber = orderAction<BadgeNumberParams>(
+  "badge/number/add",
+  "post",
+);
+export const useRemoveBadgeNumber = orderAction<BadgeNumberParams>(
+  "badge/number/remove",
+  "post",
+);
+export const usePromptWaiver = orderAction<{ reference: string }>(
+  "waiver/prompt",
+  "get",
+);
+export const useRelayWaiver = orderAction<WaiverSignature>(
+  "waiver/relay",
+  "post",
+);
+export const useClearWaiver = orderAction<{ orderReference: string }>(
+  "waiver/clear",
+  "post",
+);
+export const usePromptEmergencyContact = orderAction<{ reference: string }>(
+  "emergency-contact/prompt",
+  "get",
+);
+export const useRelayEmergencyContact = orderAction<EmergencyContactParams>(
+  "emergency-contact/relay",
+  "post",
+);
+
+export const urlForWaiver = (reference: string): string => {
+  const url = new URL(
+    "/registration/onsite/admin/waiver/view",
+    globalThis.location.href,
+  );
+  url.searchParams.set("reference", reference);
+  return url.toString();
+};

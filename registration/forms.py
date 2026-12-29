@@ -57,9 +57,18 @@ class AttendeeForm(forms.ModelForm):
                 self.fields[field].required = True
 
     @classmethod
-    def from_pda(cls, pda: dict, event: Event) -> "AttendeeForm":
+    def from_pda(
+        cls, pda: dict, event: Event, collect_address: bool | None = None
+    ) -> "AttendeeForm":
+        if collect_address is None:
+            collect_address = event.collectAddress
+
+        volunteer_depts = pda.get("volDepts") or ""
+        if isinstance(volunteer_depts, list):
+            volunteer_depts = ",".join(str(dept) for dept in volunteer_depts)
+
         return cls(
-            collect_address=event.collectAddress,
+            collect_address=collect_address,
             data={
                 "firstName": pda.get("firstName"),
                 "preferredName": pda.get("preferredName"),
@@ -75,8 +84,8 @@ class AttendeeForm(forms.ModelForm):
                 "birthdate": pda.get("birthdate"),
                 "emailsOk": pda.get("emailsOk"),
                 "surveyOk": pda.get("surveyOk"),
-                "volunteerContact": len(pda.get("volDeps", "")) > 0,
-                "volunteerDepts": pda.get("volDeps"),
+                "volunteerContact": len(volunteer_depts) > 0,
+                "volunteerDepts": volunteer_depts,
                 "aslRequest": pda.get("asl"),
             },
         )
@@ -114,10 +123,10 @@ class AttendeeForm(forms.ModelForm):
 
 
 class BadgeForm(forms.ModelForm):
-    def __init__(self, **kwargs) -> None:
+    def __init__(self, require_badge_name: bool = True, **kwargs) -> None:
         super().__init__(**kwargs)
 
-        self.fields["badgeName"].required = True
+        self.fields["badgeName"].required = require_badge_name
 
     class Meta:
         model = Badge

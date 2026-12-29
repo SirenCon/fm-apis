@@ -25,16 +25,18 @@
   <h1>Dealer Registration - {{ event }}</h1>
   <p>Welcome to the registration system. To continue, enter your information below.</p>
 
-  {% show_attendee_form event=event emailOptions=True %}
+  {% show_attendee_form event=event emailOptions=event.emailOptions %}
 
+  {% if event.hasBadges %}
   <div class="row mb-3">
-    <label for="far" class="col-sm-3 col-form-label">Badge Name</label>
+    <label for="badgename" class="col-sm-3 col-form-label">Badge Name</label>
     <div class="col-sm-9">
       <input type="text" id="badgename" name="badgename" placeholder="Badge Name"
         class="form-control form-control-text" />
     </div>
   </div>
 
+  {% endif %}
   <p>&nbsp;</p>
   <h2>Business Information</h2>
   <p>Fill out the information related to your business below.</p>
@@ -70,9 +72,9 @@
     <div class="offset-sm-3 col-sm-9 invalid-feedback with-errors"></div>
   </div>
   <div class="row mb-3">
-    <label for="website" class="col-sm-3 col-form-label">Logo</label>
+    <label for="logo" class="col-sm-3 col-form-label">Logo</label>
     <div class="col-sm-9">
-      <input type="url" id="logo" name="website" placeholder="http://www.mysite.org/logo.png"
+      <input type="url" id="logo" name="logo" placeholder="http://www.mysite.org/logo.png"
         class="form-control form-control-text" maxlength="500" />
       <div class="invalid-feedback">Please enter a full URL here. Ex: http://www.google.com/image.png</div>
     </div>
@@ -90,6 +92,7 @@
     <div class="offset-sm-3 col-sm-9 invalid-feedback with-errors"></div>
   </div>
 
+  {% if event.charity %}
   <div class="row mb-3">
     <label for="charityRaffle" class="col-sm-3 col-form-label">I have these items to donate to the Charity
       Raffle</label>
@@ -101,6 +104,8 @@
     </div>
   </div>
 
+  {% endif %}
+  {% if SC_FALSE %}
   <p>&nbsp;</p>
   <h2>Placement Options</h2>
   <p>The options below may limit where you can be placed in our Marketplace.</p>
@@ -169,6 +174,7 @@
     </div>
   </div>
   <hr />
+  {% endif %}
   {% include "templatetags/coc_sig.html" %}
 
   <div class="mb-3">

@@ -3,10 +3,12 @@ import json
 import logging
 from datetime import date
 from io import BytesIO
+from urllib.parse import urlparse
 
 import qrcode
 from allauth.account.decorators import secure_admin_login
 from django import forms
+from django.conf import settings
 from django.contrib import admin, auth, messages
 from django.contrib.auth.models import User
 from django.contrib.sites.models import Site
@@ -32,6 +34,7 @@ import registration.views.onsite_admin
 from registration import mqtt, payments, tasks
 from registration.forms import FirebaseForm
 from registration.models import *
+from registration.views.waiver import waiver_s3_key
 from registration.services import CreateAttendeeOptions
 from registration.views import webhooks
 
@@ -102,6 +105,14 @@ class FirebaseAdmin(admin.ModelAdmin):
         endpoint = "https://{0}".format(current_site.domain)
         token = mqtt.get_payment_token(firebase)
 
+        port = 443
+
+        try:
+            parsed_url = urlparse(settings.MQTT_EXTERNAL_BROKER)
+            port = int(parsed_url.netloc.split(":")[1])
+        except Exception:
+            pass
+
         return {
             "terminalName": firebase.name,
             "endpoint": endpoint,
@@ -109,7 +120,7 @@ class FirebaseAdmin(admin.ModelAdmin):
             "webViewUrl": firebase.webview,
             "themeColor": firebase.background_color,
             "mqttHost": settings.MQTT_EXTERNAL_BROKER,
-            "mqttPort": 443,
+            "mqttPort": port,
             "mqttUsername": token["user"],
             "mqttPassword": token["token"],
             "mqttPrefix": token["root_topic"],
@@ -538,6 +549,10 @@ class EventAdmin(admin.ModelAdmin):
                     "collectAddress",
                     "collectBillingAddress",
                     "allowOnlineMinorReg",
+                    "hasBadges",
+                    "hasVolunteering",
+                    "emailOptions",
+                    "multiAttendeeCarts",
                 )
             },
         ),
@@ -1211,6 +1226,75 @@ def send_registration_email(modeladmin, request, queryset):
         tasks.send_registration_email_task.delay(order.id, order.billingEmail)
 
 
+def clear_waiver_admin(modeladmin, request, queryset):
+    import boto3
+
+    bucket = getattr(settings, "WAIVER_S3_BUCKET", "")
+    region = getattr(settings, "WAIVER_S3_REGION", "us-east-1")
+
+    cleared = 0
+    for order in queryset:
+        if not order.waiverPdfUrl:
+            continue
+        if bucket and not order.waiverPdfUrl.startswith("local-dev://"):
+            try:
+                boto3.client("s3", region_name=region).delete_object(
+                    Bucket=bucket, Key=waiver_s3_key(order)
+                )
+            except Exception as exc:
+                modeladmin.message_user(
+                    request,
+                    f"S3 delete failed for {order.reference}: {exc}",
+                    level=messages.ERROR,
+                )
+                continue
+        order.waiverPdfUrl = None
+        order.save(update_fields=["waiverPdfUrl"])
+        cleared += 1
+
+    modeladmin.message_user(request, f"Waiver cleared for {cleared} order(s).")
+
+
+clear_waiver_admin.short_description = "Clear signed waiver (delete from S3)"
+
+
+class OrderAdminForm(forms.ModelForm):
+    ec_name = forms.CharField(
+        label="Name",
+        required=False,
+        max_length=200,
+        widget=forms.TextInput(attrs={"placeholder": "Full name"}),
+    )
+    ec_relationship = forms.CharField(
+        label="Relationship",
+        required=False,
+        max_length=100,
+        widget=forms.TextInput(attrs={"placeholder": "e.g. Parent, Spouse, Friend"}),
+    )
+    ec_phone = forms.CharField(
+        label="Phone",
+        required=False,
+        max_length=50,
+        widget=forms.TextInput(attrs={"placeholder": "Phone number"}),
+    )
+
+    class Meta:
+        model = Order
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = kwargs.get("instance")
+        if instance and instance.pk:
+            try:
+                ec = instance.emergency_contact
+                self.fields["ec_name"].initial = ec.name
+                self.fields["ec_relationship"].initial = ec.relationship
+                self.fields["ec_phone"].initial = ec.phone
+            except EmergencyContact.DoesNotExist:
+                pass
+
+
 @admin.register(Order)
 class OrderAdmin(ImportExportModelAdmin, NestedModelAdmin):
     list_display = (
@@ -1222,15 +1306,18 @@ class OrderAdmin(ImportExportModelAdmin, NestedModelAdmin):
         "discount",
         "billingType",
         "status",
+        "waiver_pdf_link",
     )
     list_filter = ("status", "billingType")
     list_select_related = ("discount",)
     search_fields = ["reference", "lastFour"]
-    readonly_fields = ("createdDate",)
+    readonly_fields = ("createdDate", "waiver_pdf_link")
+    form = OrderAdminForm
     save_on_top = True
     inlines = [OrderItemInline]
     actions = [
         send_registration_email,
+        clear_waiver_admin,
     ]
     fieldsets = (
         (
@@ -1259,8 +1346,24 @@ class OrderAdmin(ImportExportModelAdmin, NestedModelAdmin):
                 "classes": ("collapse",),
             },
         ),
+        (
+            "Emergency Contact",
+            {
+                "fields": ("ec_name", "ec_relationship", "ec_phone"),
+                "classes": ("collapse",),
+            },
+        ),
         ("Notes", {"fields": ("notes",), "classes": ("collapse",)}),
+        ("Waiver", {"fields": ("waiver_pdf_link",)}),
     )
+
+    @admin.display(description="Signed Waiver")
+    def waiver_pdf_link(self, obj):
+        if not obj.waiverPdfUrl:
+            return "—"
+        if obj.waiverPdfUrl.startswith("local-dev://"):
+            return "Signed (local dev — no PDF)"
+        return format_html('<a href="{}" target="_blank">View PDF</a>', obj.waiverPdfUrl)
 
     def render_change_form(self, request, context, *args, **kwargs):
         obj = kwargs.get("obj")
@@ -1312,6 +1415,19 @@ class OrderAdmin(ImportExportModelAdmin, NestedModelAdmin):
                 )
                 obj.status = status
         obj.save()
+
+        ec_name = (form.cleaned_data.get("ec_name") or "").strip()
+        if ec_name:
+            EmergencyContact.objects.update_or_create(
+                order=obj,
+                defaults={
+                    "name": ec_name,
+                    "relationship": (form.cleaned_data.get("ec_relationship") or "").strip(),
+                    "phone": (form.cleaned_data.get("ec_phone") or "").strip(),
+                },
+            )
+        else:
+            EmergencyContact.objects.filter(order=obj).delete()
 
     def refresh_view(self, request, order_id, extra_context=None):
         # Get Square Order ID, and grab latest info from the transactions API
@@ -1443,6 +1559,9 @@ class PriceLevelOptionAdmin(admin.ModelAdmin):
         "rank",
         "optionPrice",
         "optionExtraType",
+        "quantity",
+        "autoCheckFree",
+        "displayFreeLabel",
         "required",
         "active",
     )
@@ -1458,6 +1577,7 @@ class DiscountAdmin(admin.ModelAdmin):
         "oneTime",
         "used",
         "status",
+        "waiveRequiredDonation",
     )
     save_on_top = True
 

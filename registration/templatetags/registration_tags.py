@@ -60,3 +60,8 @@ def venue_state(event):
         return event.venue.state
     else:
         return ""
+
+
+@register.filter(name="date_day_range")
+def date_day_range(number):
+    return range(2, number)

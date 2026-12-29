@@ -7,6 +7,7 @@ from django.db import DatabaseError, IntegrityError, transaction
 from django.forms import model_to_dict
 from django.http import JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
@@ -26,6 +27,12 @@ def new_staff(request, guid):
     tz = timezone.get_current_timezone()
     today = datetime.now(tz=tz)
     context = {"token": guid, "event": event, "form_type": form_type}
+
+    if event.websiteUrl:
+        context["homeRedirect"] = event.websiteUrl
+    else:
+        context["homeRedirect"] = reverse("registration:index")
+
     if (
         event.staffRegStart <= today <= event.staffRegEnd
         or invite.ignore_time_window is True
@@ -114,21 +121,29 @@ def add_new_staff(request):
     attendee = Attendee(
         firstName=pda["firstName"],
         lastName=pda["lastName"],
-        address1=pda["address1"],
-        address2=pda["address2"],
-        city=pda["city"],
-        state=pda["state"],
-        country=pda["country"],
-        postalCode=pda["postal"],
         phone=pda["phone"],
         email=pda["email"],
         birthdate=birthdate,
         emailsOk=True,
         surveyOk=False,
     )
+
+    if event.collectAddress:
+        attendee.address1 = pda["address1"]
+        attendee.address2 = pda["address2"]
+        attendee.city = pda["city"]
+        attendee.state = pda["state"]
+        attendee.country = pda["country"]
+        attendee.postalCode = pda["postal"]
+
     attendee.save()
 
-    badge = Badge(attendee=attendee, event=event, badgeName=pda["badgeName"])
+    if event.hasBadges:
+        badgeName = pda["badgeName"]
+    else:
+        badgeName = attendee.preferredName or attendee.firstName
+
+    badge = Badge(attendee=attendee, event=event, badgeName=badgeName)
     badge.save()
 
     staff_from_post_data(pds, attendee, event, None)
@@ -162,6 +177,12 @@ def returning_staff(request, guid):
     tz = timezone.get_current_timezone()
     today = datetime.now(tz=tz)
     context = {"token": guid, "event": event, "form_type": form_type}
+
+    if event.websiteUrl:
+        context["homeRedirect"] = event.websiteUrl
+    else:
+        context["homeRedirect"] = reverse("registration:index")
+
     if event.staffRegStart <= today <= event.staffRegEnd:
         return render(request, "registration/staff/returning-staff.html", context)
     elif event.staffRegStart >= today:
