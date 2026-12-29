@@ -333,6 +333,7 @@ class TestCartForms(SirenConTestCase):
         self.assertContains(self.client.get(reverse("registration:cart")), "ecName")
 
 
+@override_settings(MQTT_BASE_TOPIC="apis")
 class TestOnsiteTerminal(SirenConTestCase):
     def setUp(self):
         super().setUp()

@@ -33,7 +33,12 @@ class CloudflareMiddleware:
         if self._cloudflare_ip_header not in request.META:
             return
 
-        remote_ip = ipaddress.ip_address(request.META["REMOTE_ADDR"])
+        # There is no peer address when the app is served over a unix socket.
+        remote_addr = request.META.get("REMOTE_ADDR")
+        if not remote_addr:
+            return
+
+        remote_ip = ipaddress.ip_address(remote_addr)
         if not _is_cf_ip(remote_ip):
             return
 

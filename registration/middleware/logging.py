@@ -37,7 +37,7 @@ class LoggingMiddleware:
         else:
             forwarded_for = ""
 
-        client_ip = forwarded_for or request.META["REMOTE_ADDR"]
+        client_ip = forwarded_for or request.META.get("REMOTE_ADDR")
 
         # Get user agent
         user_agent = request.headers.get("user-agent")
@@ -45,8 +45,10 @@ class LoggingMiddleware:
         # Get SSL info
         is_ssl = request.is_secure()
 
-        if is_ssl and "werkzeug.socket" in request.environ:
-            tls_version = request.environ["werkzeug.socket"].version()
+        # Only WSGI requests have an environ.
+        environ = getattr(request, "environ", {})
+        if is_ssl and "werkzeug.socket" in environ:
+            tls_version = environ["werkzeug.socket"].version()
         elif is_ssl:
             tls_version = "UNKNOWN"
         else:
