@@ -216,6 +216,70 @@ class TestCombineOrders(SirenConTestCase):
         )
         self.assertEqual(receipt["total"], Decimal("10.00"))
 
+    def pay_cash(self, badges, reference=None):
+        terminal = Firebase.objects.create(name="Desk 1", token="tok")
+        self.client.force_login(User.objects.create_superuser("admin", password="x"))
+        session = self.client.session
+        session["terminal"] = terminal.id
+        session["cart"] = [badge.pk for badge in badges]
+        session.save()
+        cart = self.client.get(reverse("registration:onsite_admin_cart")).json()
+        with patch("registration.mqtt.send_mqtt_message"):
+            response = self.client.post(
+                reverse("registration:complete_cash_transaction")
+                + f"?reference={reference or cart['reference']}"
+                + f"&total={cart['total']}&tendered=50"
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+
+    @patch("registration.mqtt.send_mqtt_message")
+    def test_cash_pays_for_every_order_in_the_cart(self, send):
+        for reference in ("AAA", "BBB"):
+            self.add_contact(self.make_order(reference), reference)
+
+        self.pay_cash(Badge.objects.all())
+
+        order = Order.objects.get()
+        self.assertEqual(order.billingType, Order.CASH)
+        self.assertEqual(order.status, Order.COMPLETED)
+        self.assertEqual(order.total, Decimal("16.00"))
+        self.assertEqual(Cashdrawer.objects.get().total, order.total)
+        self.assertEqual(order.orderitem_set.count(), 2)
+        self.assertEqual(AttendeeOptions.objects.count(), 2)
+        self.assertTrue(EmergencyContact.objects.filter(order=order).exists())
+        self.assertIn("(Friend) 555", order.notes)
+        for badge in Badge.objects.all():
+            self.assertEqual(badge.abandoned, Badge.PAID)
+
+    @patch("registration.mqtt.send_mqtt_message")
+    def test_cash_leaves_other_orders_alone(self, send):
+        self.make_order("PAID", billingType=Order.CREDIT, status=Order.COMPLETED)
+        self.make_order("AAA")
+        self.make_order("ELSEWHERE")
+
+        self.pay_cash(
+            Badge.objects.filter(orderitem__order__reference__in=["PAID", "AAA"]),
+            reference="AAA",
+        )
+
+        billing = dict(Order.objects.values_list("reference", "billingType"))
+        self.assertEqual(
+            billing,
+            {"PAID": Order.CREDIT, "AAA": Order.CASH, "ELSEWHERE": Order.UNPAID},
+        )
+
+    @patch("registration.mqtt.send_mqtt_message")
+    def test_cash_ignores_a_cart_without_the_order(self, send):
+        self.make_order("AAA")
+        self.make_order("BBB")
+
+        self.pay_cash(
+            Badge.objects.filter(orderitem__order__reference="BBB"), reference="AAA"
+        )
+
+        billing = dict(Order.objects.values_list("reference", "billingType"))
+        self.assertEqual(billing, {"AAA": Order.CASH, "BBB": Order.UNPAID})
+
     def test_discount_on_multi_badge_order(self):
         order = self.make_order("ONLY", badges=2)
         self.add_contact(order, "Ada")

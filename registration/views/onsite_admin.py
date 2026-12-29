@@ -950,6 +950,20 @@ def cash_receipt_payload(order: Order, tendered: str, total: str) -> dict:
     return payload
 
 
+def _orders_paid_in_cash(request, reference):
+    """The order being paid, plus any other unpaid orders in the same cart.
+
+    The customer is charged for the whole cart, which may hold several orders.
+    """
+    orders = list(Order.objects.filter(reference=reference).order_by("pk"))
+    in_cart = Order.objects.filter(
+        orderitem__badge__in=request.session.get("cart") or []
+    ).distinct()
+    if in_cart.filter(reference=reference).exists():
+        orders.extend(in_cart.filter(billingType=Order.UNPAID).order_by("pk"))
+    return orders
+
+
 @require_POST
 @staff_member_required
 @permission_required("order.cash")
@@ -976,7 +990,7 @@ def complete_cash_transaction(request):
             status=400,
         )
 
-    order = combine_orders(Order.objects.filter(reference=reference).order_by("pk"))
+    order = combine_orders(_orders_paid_in_cash(request, reference))
     if order is None:
         return JsonResponse(
             {
@@ -985,7 +999,6 @@ def complete_cash_transaction(request):
             },
             status=404,
         )
-
 
     order.billingType = Order.CASH
     # An onsite discount isn't in the stored total until the order is paid.
