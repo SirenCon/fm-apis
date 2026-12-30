@@ -8,8 +8,10 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import TestCase, override_settings
-from django.urls import reverse
+from django.core.cache import cache
+from django.http import HttpResponse
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import resolve, reverse
 from django.utils import timezone
 
 from registration.forms import AttendeeForm
@@ -28,6 +30,7 @@ from registration.models import (
     PriceLevel,
     PriceLevelOption,
 )
+from registration.views.common import one_submission_per_key
 from registration.views.onsite_admin import combine_orders
 from registration.views.waiver import waiver_s3_key
 
@@ -433,6 +436,66 @@ class TestCartForms(SirenConTestCase):
         self.assertContains(self.client.get(reverse("registration:cart")), "ecName")
 
 
+class TestRepeatedSubmission(TestCase):
+    """The view stands in for a checkout that is still running when it's repeated."""
+
+    def request(self, key="abc"):
+        return RequestFactory().post("/", headers={"Idempotency-Key": key})
+
+    def setUp(self):
+        cache.clear()
+        self.calls = 0
+        self.repeat = None
+
+    def run_view(self, status=200, repeat_key="abc"):
+        @one_submission_per_key
+        def view(request):
+            self.calls += 1
+            if self.calls == 1:
+                self.repeat = view(self.request(repeat_key))
+            return HttpResponse(status=status)
+
+        return view
+
+    def test_repeat_while_running_is_refused(self):
+        view = self.run_view()
+        self.assertEqual(view(self.request()).status_code, 200)
+        self.assertEqual(self.repeat.status_code, 409)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(view(self.request()).status_code, 409)
+
+    def test_other_customer_is_not_refused(self):
+        self.run_view(repeat_key="xyz")(self.request())
+        self.assertEqual(self.repeat.status_code, 200)
+
+    def test_can_retry_after_failure(self):
+        view = self.run_view(status=400)
+        self.assertEqual(view(self.request()).status_code, 400)
+        self.assertEqual(view(self.request()).status_code, 400)
+        self.assertEqual(self.calls, 2)
+
+    def test_can_retry_after_crash(self):
+        @one_submission_per_key
+        def view(request):
+            self.calls += 1
+            raise ValueError
+
+        for _ in range(2):
+            self.assertRaises(ValueError, view, self.request())
+        self.assertEqual(self.calls, 2)
+
+    def test_checkouts_are_protected(self):
+        for name in (
+            "checkout",
+            "checkout_upgrade",
+            "checkout_dealer",
+        ):
+            url = reverse(f"registration:{name}")
+            cache.add(f"submission:{resolve(url).func.__name__}:busy", True)
+            response = self.client.post(url, headers={"Idempotency-Key": "busy"})
+            self.assertEqual(response.status_code, 409, name)
+
+
 @override_settings(MQTT_BASE_TOPIC="apis")
 class TestOnsiteTerminal(SirenConTestCase):
     def setUp(self):
@@ -515,6 +578,16 @@ class TestOnsiteTerminal(SirenConTestCase):
         response = post("onsite_add_badge_number", badgeNumber=6)
         self.assertFalse(response.json()["success"])
         self.assertIn("already assigned", response.json()["reason"])
+
+
+class TestOnsiteAdminBookmark(TestCase):
+    def test_trailing_slash_redirects(self):
+        response = self.client.get("/registration/onsite/admin/?terminal=1")
+        self.assertRedirects(
+            response,
+            reverse("registration:onsite_admin") + "?terminal=1",
+            fetch_redirect_response=False,
+        )
 
 
 @override_settings(

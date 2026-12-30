@@ -260,6 +260,7 @@ def add_assistants(request):
     return render(request, "registration/dealer/dealerasst-add.html", context)
 
 
+@common.one_submission_per_key
 def add_assistants_checkout(request):
     try:
         form_data = json.loads(request.body)
@@ -437,6 +438,7 @@ def add_dealer(request):
     return JsonResponse({"success": True})
 
 
+@common.one_submission_per_key
 def checkout_dealer(request):
     session_items = request.session.get("order_items", [])
     pdisc = request.session.get("discount", "")

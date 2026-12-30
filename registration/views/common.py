@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 from datetime import datetime
@@ -7,6 +8,7 @@ from typing import Any, Optional, Tuple
 from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import user_passes_test
+from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Q
 from django.db.models.fields.files import FieldFile
@@ -119,6 +121,39 @@ def abort(status=400, reason="Bad request"):
     """
     logger.info("Client error response", extra={"status": status, "reason": reason})
     return JsonResponse({"success": False, "reason": reason}, status=status)
+
+
+def one_submission_per_key(view):
+    """
+    Refuse a repeat of a request that is still running, going by its idempotency key.
+
+    The idempotency_key middleware only knows about requests that have finished, so
+    without this two at the same moment would both be processed.
+    """
+
+    @functools.wraps(view)
+    def wrapper(request, *args, **kwargs):
+        key = request.headers.get("Idempotency-Key")
+        if not key:
+            return view(request, *args, **kwargs)
+
+        claim = f"submission:{view.__name__}:{key}"
+        if not cache.add(claim, True, timeout=300):
+            return abort(
+                409, "This registration is already being processed. Please wait."
+            )
+
+        succeeded = False
+        try:
+            response = view(request, *args, **kwargs)
+            succeeded = response.status_code < 400
+            return response
+        finally:
+            # Let the customer try again after a failure, such as a declined card.
+            if not succeeded:
+                cache.delete(claim)
+
+    return wrapper
 
 
 def success(status=200, reason=None):

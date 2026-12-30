@@ -1,5 +1,6 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path, re_path
+from django.views.generic import RedirectView
 
 import registration.views.attendee
 import registration.views.cart
@@ -148,6 +149,12 @@ urlpatterns = [
     ),
     re_path(
         r"^onsite/done/?$", registration.views.onsite.onsite_done, name="onsite_done"
+    ),
+    path(
+        "onsite/admin/",
+        RedirectView.as_view(
+            pattern_name="registration:onsite_admin", query_string=True
+        ),
     ),
     path(
         "onsite/admin",

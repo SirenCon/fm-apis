@@ -252,6 +252,7 @@ def add_attendee_to_assistant(request, attendee):
 
 
 @idempotency_key(optional=False)
+@common.one_submission_per_key
 def checkout(request):
     event = Event.objects.get(default=True)
     session_items = request.session.get("cart_items", [])

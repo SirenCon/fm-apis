@@ -179,6 +179,7 @@ def send_upgrade_email(request, attendee, order):
     return JsonResponse({"success": True})
 
 
+@common.one_submission_per_key
 def checkout_upgrade(request):
     session_items = request.session.get("order_items", [])
     order_items = list(OrderItem.objects.filter(id__in=session_items))

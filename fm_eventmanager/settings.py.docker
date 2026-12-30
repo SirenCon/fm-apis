@@ -357,7 +357,8 @@ IDEMPOTENCY_KEY = {
         # If the ENABLE_LOCK setting is True above then this represents the timeout (in seconds as a floating point number)
         # to occur before the thread gives up waiting. If a timeout occurs the middleware will return a HTTP_423_LOCKED
         # response.
-        'TIMEOUT': 0.1,
+        # Redis is only asked every 0.1 seconds, so customers paying at the same moment need longer than that.
+        'TIMEOUT': 5,
     },
 
 }
